@@ -16,6 +16,14 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+import rclpy
+from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from sensor_msgs.msg import Image
+from std_msgs.msg import String
+
+from project_cameras.camera import Camera
+
 
 def corner_background(image):
     """Estimate the plain background color from four small image corners."""
@@ -130,6 +138,95 @@ def find_cake(image, threshold=30.0, min_area_fraction=0.01,
     return result, fitted_contour, mask
 
 
+
+def make_preview(image, detection, fitted_contour):
+    """Draw the fitted shape and its center on a copy of the image."""
+    preview = image.copy()
+    cv2.drawContours(preview, [fitted_contour], -1, (0, 220, 0), 3)
+
+    center = tuple(int(round(value)) for value in detection["center_px"])
+    cv2.drawMarker(preview, center, (0, 0, 255), cv2.MARKER_CROSS, 20, 2)
+
+    label = f"{detection['shape']} | center={detection['center_px']} px"
+    cv2.putText(preview, label, (15, 30), cv2.FONT_HERSHEY_SIMPLEX,
+                0.7, (0, 0, 255), 2, cv2.LINE_AA)
+    return preview
+
+
+class CakeDetectorNode(Node):
+    def __init__(self):
+        super().__init__("cake_detector")
+        self.camera = Camera.webcam(self)
+        self.warned_no_cake = False
+
+        self.declare_parameter("threshold", 30.0)
+        self.declare_parameter("min_saturation", 30.0)
+        self.declare_parameter("min_area_fraction", 0.01)
+        self.declare_parameter("smooth_kernel_size", 0)
+
+        self.result_pub = self.create_publisher(
+            String, "/cake_detection/result", 10)
+        self.preview_pub = self.create_publisher(
+            Image, "/cake_detection/preview", 10)
+
+        self.create_timer(0.1, self.process_latest_image)
+
+    def process_latest_image(self):
+        if self.camera.image is None:
+            return
+
+        # Camera.webcam provides RGB; find_cake expects BGR.
+        image = cv2.cvtColor(self.camera.image, cv2.COLOR_RGB2BGR)
+
+        try:
+            detection, fitted_contour, _ = find_cake(
+                image,
+                threshold=float(self.get_parameter("threshold").value),
+                min_area_fraction=float(
+                    self.get_parameter("min_area_fraction").value),
+                min_saturation=float(
+                    self.get_parameter("min_saturation").value),
+                smooth_kernel_size=int(
+                    self.get_parameter("smooth_kernel_size").value),
+            )
+        except ValueError as exc:
+            if not self.warned_no_cake:
+                self.get_logger().warning(str(exc))
+                self.warned_no_cake = True
+            return
+
+        self.warned_no_cake = False
+
+        result = String()
+        result.data = json.dumps(detection)
+        self.result_pub.publish(result)
+
+        # Publish the BGR preview without CvBridge.
+        preview = make_preview(image, detection, fitted_contour)
+        preview_msg = Image()
+        preview_msg.height, preview_msg.width = preview.shape[:2]
+        preview_msg.encoding = "bgr8"
+        preview_msg.is_bigendian = 0
+        preview_msg.step = preview_msg.width * 3
+        preview_msg.data = preview.tobytes()
+        preview_msg.header.stamp = self.get_clock().now().to_msg()
+        preview_msg.header.frame_id = "camera_color_optical_frame"
+        self.preview_pub.publish(preview_msg)
+
+
+def ros_main():
+    """Run the detector as a ROS 2 node."""
+    rclpy.init()
+    node = CakeDetectorNode()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", required=True,
@@ -173,13 +270,7 @@ def main():
     except ValueError as exc:
         parser.error(str(exc))
 
-    preview = image.copy()
-    cv2.drawContours(preview, [fitted_contour], -1, (0, 220, 0), 3)
-    center = tuple(int(round(value)) for value in detection["center_px"])
-    cv2.drawMarker(preview, center, (0, 0, 255), cv2.MARKER_CROSS, 20, 2)
-    label = f"{detection['shape']} | center={detection['center_px']} px"
-    cv2.putText(preview, label, (15, 30), cv2.FONT_HERSHEY_SIMPLEX,
-                0.7, (0, 0, 255), 2, cv2.LINE_AA)
+    preview = make_preview(image, detection, fitted_contour)
 
     output_path = (Path(args.output) if args.output else
                    image_path.with_name(image_path.stem + "_detected.png"))

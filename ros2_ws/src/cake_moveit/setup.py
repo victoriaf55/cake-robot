@@ -27,6 +27,7 @@ setup(
             'cake_coordinates = cake_moveit.scripts.cake_coordinates:main',
             'draw_design = cake_moveit.scripts.draw_design:main',
             'pen = cake_moveit.scripts.pen:main',
+            'detect_cake = cake_moveit.scripts.detect_cake:ros_main',
         ],
     },
 )
