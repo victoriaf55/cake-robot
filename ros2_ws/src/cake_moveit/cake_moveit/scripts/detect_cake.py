@@ -134,16 +134,13 @@ def find_cake(image, threshold=30.0, min_area_fraction=0.01,
                    if perimeter > 0 else 0.0)
     approx = cv2.approxPolyDP(contour, 0.02 * perimeter, True)
 
+    corners_px = None
+
     if len(approx) == 4 and cv2.isContourConvex(approx):
         shape = "rectangle"
-        # Assume the cake edges are horizontal/vertical; fit an axis-aligned
-        # box to the simplified contour rather than estimating rotation.
-        x, y, width, height = cv2.boundingRect(approx)
-        center_x = x + width / 2.0
-        center_y = y + height / 2.0
-        fitted_contour = np.array(
-            [[x, y], [x + width, y], [x + width, y + height],
-             [x, y + height]], dtype=np.int32).reshape(-1, 1, 2)
+        corners_px = approx.reshape(-1, 2).astype(float)
+        center_x, center_y = corners_px.mean(axis=0)
+        fitted_contour = approx
         shape_area = float(width * height)
         geometry = {
             "width_px": float(width),
@@ -179,6 +176,8 @@ def find_cake(image, threshold=30.0, min_area_fraction=0.01,
                                          for region in sample_regions],
         **geometry,
     }
+    if corners_px is not None:
+        result["corners_px"] = corners_px.tolist()
     return result, fitted_contour, mask
 
 
