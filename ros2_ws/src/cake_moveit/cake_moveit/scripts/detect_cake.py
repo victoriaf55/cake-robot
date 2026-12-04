@@ -156,7 +156,7 @@ def make_preview(image, detection, fitted_contour):
 class CakeDetectorNode(Node):
     def __init__(self):
         super().__init__("cake_detector")
-        self.camera = Camera.webcam(self)
+        self.camera = Camera.d435i(self)
         self.warned_no_cake = False
 
         self.declare_parameter("threshold", 30.0)
@@ -169,13 +169,13 @@ class CakeDetectorNode(Node):
         self.preview_pub = self.create_publisher(
             Image, "/cake_detection/preview", 10)
 
-        self.create_timer(0.1, self.process_latest_image)
+        self.create_timer(0.5, self.process_latest_image)
 
     def process_latest_image(self):
-        if self.camera.image is None:
+        if self.camera.image is None or self.camera.depth is None:
             return
 
-        # Camera.webcam provides RGB; find_cake expects BGR.
+        # Camera.d435i provides RGB; find_cake expects BGR.
         image = cv2.cvtColor(self.camera.image, cv2.COLOR_RGB2BGR)
 
         try:
