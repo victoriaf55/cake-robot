@@ -4,7 +4,7 @@ This file is complete. Copy it into your package and run it in its own terminal;
 you do not need to edit it.
 
     cp scaffolds/pen.py ros2_ws/src/lab05_moveit/lab05_moveit/scripts/
-    ros2 run lab05_moveit pen
+    ros2 run cake_moveit pen
 
 While the pen is down, the node looks up where end_effector_link is relative to
 base_link about 20 times a second and extends a line through those points. It
@@ -51,6 +51,7 @@ class Pen(Node):
         super().__init__("pen")
         self.declare_parameter("frame", "base_link")
         self.declare_parameter("tip", "end_effector_link")
+        self.declare_parameter("nozzle_offset", 0.0)  # local +Z from tip frame
         self.declare_parameter("rate_hz", 20.0)
         self.declare_parameter("min_step", 0.002)  # meters between recorded points
         self.declare_parameter("width", 0.010)  # line width, meters
@@ -92,7 +93,12 @@ class Pen(Node):
             )
             return None
         t = transform.transform.translation
-        return Point(x=t.x, y=t.y, z=t.z)
+        q = transform.transform.rotation
+        offset = float(self.get_parameter("nozzle_offset").value)
+        # Rotate a local (0, 0, offset) vector into the recording frame.
+        return Point(x=t.x + offset * 2 * (q.x*q.z + q.w*q.y),
+                     y=t.y + offset * 2 * (q.y*q.z - q.w*q.x),
+                     z=t.z + offset * (1 - 2 * (q.x*q.x + q.y*q.y)))
 
     def _new_stroke(self) -> Marker:
         r, g, b = (float(c) for c in self.get_parameter("color").value)
@@ -179,26 +185,30 @@ class PenClient:
         if not client.wait_for_service(timeout_sec=2.0):
             self._node.get_logger().warn(
                 f"/pen/{name} is not available. Start the pen in another terminal "
-                "with: ros2 run lab05_moveit pen"
+                "with: ros2 run cake_moveit pen"
             )
             return False
         future = client.call_async(Trigger.Request())
         deadline = time.monotonic() + 2.0
         while not future.done() and time.monotonic() < deadline:
             time.sleep(0.01)
-        return future.done() and future.result().success
+        return (future.done() and future.exception() is None
+                and future.result() is not None and future.result().success)
 
     def down(self) -> bool:
-        self._down = self._call("down")
-        return self._down
+        # A timed-out start may still reach the server; always attempt OFF.
+        self._down = True
+        return self._call("down")
 
     def up(self) -> bool:
         # Nothing to lift if the pen was never put down, and saying so twice
         # when the pen node is not running helps nobody.
         if not self._down:
             return True
-        self._down = False
-        return self._call("up")
+        success = self._call("up")
+        if success:
+            self._down = False
+        return success
 
     def clear(self) -> bool:
         return self._call("clear")
@@ -210,7 +220,7 @@ class PenClient:
         if not client.wait_for_service(timeout_sec=2.0):
             self._node.get_logger().warn(
                 "The pen is not running, so its color cannot be set. Start it with: "
-                "ros2 run lab05_moveit pen"
+                "ros2 run cake_moveit pen"
             )
             return False
         request = SetParameters.Request()
