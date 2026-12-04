@@ -1,4 +1,4 @@
-"""Fit a circle or rectangle to a high-contrast cake in a saved image.
+"""Fit a circle or rectangle to a high-contrast cake in an image.
 
 This is an offline first step: it reports image-pixel measurements only and
 does not publish ROS messages or command the robot. It works best when the
@@ -25,25 +25,48 @@ from std_msgs.msg import String
 from project_cameras.camera import Camera
 
 
-def corner_background(image):
-    """Estimate the plain background color from four small image corners."""
+def background_sample_patches(image, center_fraction=0.25,
+                              patch_fraction=0.04):
+    """Return four image regions centered 25% in from the image edges.
+
+    Each patch is 4% of the image width and height. The returned rectangles use
+    half-open pixel coordinates: (x1, y1, x2, y2).
+    """
     height, width = image.shape[:2]
-    patch_h = max(3, int(height * 0.04))
-    patch_w = max(3, int(width * 0.04))
-    patches = (
-        image[:patch_h, :patch_w],
-        image[:patch_h, width - patch_w:],
-        image[height - patch_h:, :patch_w],
-        image[height - patch_h:, width - patch_w:],
+    patch_h = min(height, max(3, int(round(height * patch_fraction))))
+    patch_w = min(width, max(3, int(round(width * patch_fraction))))
+    centers = (
+        (center_fraction * width, center_fraction * height),
+        ((1.0 - center_fraction) * width, center_fraction * height),
+        (center_fraction * width, (1.0 - center_fraction) * height),
+        ((1.0 - center_fraction) * width,
+         (1.0 - center_fraction) * height),
     )
-    pixels = np.concatenate([patch.reshape(-1, 3) for patch in patches], axis=0)
-    return np.median(pixels, axis=0)
+
+    regions = []
+    for center_x, center_y in centers:
+        x1 = max(0, min(width - patch_w,
+                        int(round(center_x - patch_w / 2))))
+        y1 = max(0, min(height - patch_h,
+                        int(round(center_y - patch_h / 2))))
+        regions.append((x1, y1, x1 + patch_w, y1 + patch_h))
+    return regions
+
+
+def corner_background(image):
+    """Estimate background color from the four inset sample patches."""
+    regions = background_sample_patches(image)
+    pixels = np.concatenate(
+        [image[y1:y2, x1:x2].reshape(-1, 3)
+         for x1, y1, x2, y2 in regions], axis=0)
+    return np.median(pixels, axis=0), regions
 
 
 def make_foreground_mask(image, threshold, min_saturation,
                          smooth_kernel_size=0):
     """Segment cake-colored pixels while rejecting gray shadows on white."""
-    background = corner_background(image).astype(np.float32)
+    background, sample_regions = corner_background(image)
+    background = background.astype(np.float32)
     difference = image.astype(np.float32) - background
     distance = np.sqrt(np.sum(difference * difference, axis=2))
 
@@ -68,13 +91,13 @@ def make_foreground_mask(image, threshold, min_saturation,
                  max(3, (min(image.shape[:2]) // 200) | 1))
     smoothed = cv2.GaussianBlur(mask, (blur_size, blur_size), 0)
     _, mask = cv2.threshold(smoothed, 127, 255, cv2.THRESH_BINARY)
-    return mask
+    return mask, sample_regions
 
 
 def find_cake(image, threshold=30.0, min_area_fraction=0.01,
               min_saturation=30.0, smooth_kernel_size=0):
     """Return the cake's fitted shape, pixel geometry, and foreground mask."""
-    mask = make_foreground_mask(
+    mask, sample_regions = make_foreground_mask(
         image, threshold, min_saturation, smooth_kernel_size)
     contours, _ = cv2.findContours(
         mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -133,33 +156,18 @@ def find_cake(image, threshold=30.0, min_area_fraction=0.01,
         "contour_area_px2": round(area, 1),
         "shape_area_px2": round(shape_area, 1),
         "circularity": round(float(circularity), 3),
+        "background_sample_patches_px": [list(region)
+                                         for region in sample_regions],
         **geometry,
     }
     return result, fitted_contour, mask
 
 
-
-def make_preview(image, detection, fitted_contour):
-    """Draw the fitted shape and its center on a copy of the image."""
-    preview = image.copy()
-    cv2.drawContours(preview, [fitted_contour], -1, (0, 220, 0), 3)
-
-    center = tuple(int(round(value)) for value in detection["center_px"])
-    cv2.drawMarker(preview, center, (0, 0, 255), cv2.MARKER_CROSS, 20, 2)
-
-    label = f"{detection['shape']} | center={detection['center_px']} px"
-    cv2.putText(preview, label, (15, 30), cv2.FONT_HERSHEY_SIMPLEX,
-                0.7, (0, 0, 255), 2, cv2.LINE_AA)
-    return preview
-
-
 def sample_inset_boundary(mask, inset_px=5, max_points=32):
     """Sample points just inside the segmented cake boundary."""
     size = 2 * inset_px + 1
-    kernel = cv2.getStructuringElement(
-        cv2.MORPH_ELLIPSE, (size, size))
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
     inset_mask = cv2.erode(mask, kernel)
-
     contours, _ = cv2.findContours(
         inset_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
     if not contours:
@@ -169,6 +177,38 @@ def sample_inset_boundary(mask, inset_px=5, max_points=32):
     count = min(max_points, len(points))
     indices = np.linspace(0, len(points), count, endpoint=False, dtype=int)
     return points[indices]
+
+
+def make_preview(image, detection=None, fitted_contour=None,
+                 sample_regions=None):
+    """Draw sample patches and, when available, the detected cake."""
+    preview = image.copy()
+
+    if sample_regions is None and detection is not None:
+        sample_regions = detection.get("background_sample_patches_px", [])
+    for index, (x1, y1, x2, y2) in enumerate(sample_regions or []):
+        cv2.rectangle(preview, (x1, y1), (x2 - 1, y2 - 1),
+                      (255, 0, 255), 2)
+        cv2.putText(preview, f"BG{index + 1}", (x1, max(15, y1 - 5)),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 0, 255), 1,
+                    cv2.LINE_AA)
+
+    if detection is None:
+        cv2.putText(preview, "Background sample patches", (15, 30),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 0, 255), 2,
+                    cv2.LINE_AA)
+        return preview
+
+    if fitted_contour is not None:
+        cv2.drawContours(preview, [fitted_contour], -1, (0, 220, 0), 3)
+
+    center = tuple(int(round(value)) for value in detection["center_px"])
+    cv2.drawMarker(preview, center, (0, 0, 255), cv2.MARKER_CROSS, 20, 2)
+
+    label = f"{detection['shape']} | center={detection['center_px']} px"
+    cv2.putText(preview, label, (15, 30), cv2.FONT_HERSHEY_SIMPLEX,
+                0.7, (0, 0, 255), 2, cv2.LINE_AA)
+    return preview
 
 
 class CakeDetectorNode(Node):
@@ -187,10 +227,10 @@ class CakeDetectorNode(Node):
         self.preview_pub = self.create_publisher(
             Image, "/cake_detection/preview", 10)
 
-        self.create_timer(0.5, self.process_latest_image)
+        self.create_timer(0.1, self.process_latest_image)
 
     def process_latest_image(self):
-        if self.camera.image is None or self.camera.depth is None:
+        if self.camera.image is None:
             return
 
         # Camera.d435i provides RGB; find_cake expects BGR.
@@ -211,38 +251,40 @@ class CakeDetectorNode(Node):
             if not self.warned_no_cake:
                 self.get_logger().warning(str(exc))
                 self.warned_no_cake = True
+            self.publish_preview(
+                image, sample_regions=background_sample_patches(image))
             return
 
         self.warned_no_cake = False
 
-        # Convert the detected center from image pixels to base_link coordinates.
         u, v = (round(value) for value in detection["center_px"])
         center_base = self.camera.pixel_to_frame(u, v, "base_link")
-
         if center_base is not None:
             detection["center_base_m"] = list(center_base)
 
-        # Convert detected boundary samples from image pixels to base_link coordinates.
         boundary_pixels = sample_inset_boundary(mask)
         boundary_base = []
         for u, v in boundary_pixels:
             point = self.camera.pixel_to_frame(int(u), int(v), "base_link")
             if point is not None:
                 boundary_base.append(list(point))
-
         detection["boundary_base_m"] = boundary_base
         detection["boundary_sample_count"] = int(len(boundary_pixels))
         detection["boundary_mapped_count"] = len(boundary_base)
         detection["frame_id"] = "base_link"
         detection["units"] = "m"
 
-
         result = String()
         result.data = json.dumps(detection)
         self.result_pub.publish(result)
 
-        # Publish the BGR preview.
-        preview = make_preview(image, detection, fitted_contour)
+        self.publish_preview(image, detection, fitted_contour)
+
+    def publish_preview(self, image, detection=None, fitted_contour=None,
+                        sample_regions=None):
+        """Publish the BGR preview, including sample regions without a cake."""
+        preview = make_preview(
+            image, detection, fitted_contour, sample_regions)
         preview_msg = Image()
         preview_msg.height, preview_msg.width = preview.shape[:2]
         preview_msg.encoding = "bgr8"
@@ -272,7 +314,7 @@ def main():
     parser.add_argument("--image", required=True,
                         help="Path to an image file (JPG, PNG, etc.)")
     parser.add_argument("--threshold", type=float, default=30.0,
-                        help="BGR color-distance threshold from the corners")
+                        help="BGR color-distance threshold from the sample patches")
     parser.add_argument("--min-saturation", type=float, default=30.0,
                         help="Minimum HSV saturation to reject gray shadows "
                              "(0 disables this filter; range 0-255)")
