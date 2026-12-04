@@ -62,6 +62,18 @@ def corner_background(image):
     return np.median(pixels, axis=0), regions
 
 
+
+def detection_roi_polygon(sample_regions):
+    centers = [
+        ((x1 + x2) // 2, (y1 + y2) // 2)
+        for x1, y1, x2, y2 in sample_regions
+    ]
+    # Order vertices around the perimeter: top-left, top-right,
+    # bottom-right, bottom-left.
+    return np.array([centers[i] for i in (0, 1, 3, 2)], dtype=np.int32)
+
+
+
 def make_foreground_mask(image, threshold, min_saturation,
                          smooth_kernel_size=0):
     """Segment cake-colored pixels while rejecting gray shadows on white."""
@@ -99,6 +111,12 @@ def find_cake(image, threshold=30.0, min_area_fraction=0.01,
     """Return the cake's fitted shape, pixel geometry, and foreground mask."""
     mask, sample_regions = make_foreground_mask(
         image, threshold, min_saturation, smooth_kernel_size)
+
+    roi_polygon = detection_roi_polygon(sample_regions)
+    roi_mask = np.zeros_like(mask)
+    cv2.fillPoly(roi_mask, [roi_polygon], 255)
+    mask = cv2.bitwise_and(mask, roi_mask)
+    
     contours, _ = cv2.findContours(
         mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     image_area = image.shape[0] * image.shape[1]
@@ -156,6 +174,7 @@ def find_cake(image, threshold=30.0, min_area_fraction=0.01,
         "contour_area_px2": round(area, 1),
         "shape_area_px2": round(shape_area, 1),
         "circularity": round(float(circularity), 3),
+        "detection_roi_px": roi_polygon.tolist(),
         "background_sample_patches_px": [list(region)
                                          for region in sample_regions],
         **geometry,
@@ -192,6 +211,10 @@ def make_preview(image, detection=None, fitted_contour=None,
         cv2.putText(preview, f"BG{index + 1}", (x1, max(15, y1 - 5)),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 0, 255), 1,
                     cv2.LINE_AA)
+
+    if detection is not None and "detection_roi_px" in detection:
+        polygon = np.array(detection["detection_roi_px"], dtype=np.int32)
+        cv2.polylines(preview, [polygon], True, (0, 255, 255), 2)
 
     if detection is None:
         cv2.putText(preview, "Background sample patches", (15, 30),
