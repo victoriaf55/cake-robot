@@ -153,6 +153,24 @@ def make_preview(image, detection, fitted_contour):
     return preview
 
 
+def sample_inset_boundary(mask, inset_px=5, max_points=32):
+    """Sample points just inside the segmented cake boundary."""
+    size = 2 * inset_px + 1
+    kernel = cv2.getStructuringElement(
+        cv2.MORPH_ELLIPSE, (size, size))
+    inset_mask = cv2.erode(mask, kernel)
+
+    contours, _ = cv2.findContours(
+        inset_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    if not contours:
+        return np.empty((0, 2), dtype=np.int32)
+
+    points = max(contours, key=cv2.contourArea).reshape(-1, 2)
+    count = min(max_points, len(points))
+    indices = np.linspace(0, len(points), count, endpoint=False, dtype=int)
+    return points[indices]
+
+
 class CakeDetectorNode(Node):
     def __init__(self):
         super().__init__("cake_detector")
@@ -179,7 +197,7 @@ class CakeDetectorNode(Node):
         image = cv2.cvtColor(self.camera.image, cv2.COLOR_RGB2BGR)
 
         try:
-            detection, fitted_contour, _ = find_cake(
+            detection, fitted_contour, mask = find_cake(
                 image,
                 threshold=float(self.get_parameter("threshold").value),
                 min_area_fraction=float(
@@ -197,11 +215,33 @@ class CakeDetectorNode(Node):
 
         self.warned_no_cake = False
 
+        # Convert the detected center from image pixels to base_link coordinates.
+        u, v = (round(value) for value in detection["center_px"])
+        center_base = self.camera.pixel_to_frame(u, v, "base_link")
+
+        if center_base is not None:
+            detection["center_base_m"] = list(center_base)
+
+        # Convert detected boundary samples from image pixels to base_link coordinates.
+        boundary_pixels = sample_inset_boundary(mask)
+        boundary_base = []
+        for u, v in boundary_pixels:
+            point = self.camera.pixel_to_frame(int(u), int(v), "base_link")
+            if point is not None:
+                boundary_base.append(list(point))
+
+        detection["boundary_base_m"] = boundary_base
+        detection["boundary_sample_count"] = int(len(boundary_pixels))
+        detection["boundary_mapped_count"] = len(boundary_base)
+        detection["frame_id"] = "base_link"
+        detection["units"] = "m"
+
+
         result = String()
         result.data = json.dumps(detection)
         self.result_pub.publish(result)
 
-        # Publish the BGR preview without CvBridge.
+        # Publish the BGR preview.
         preview = make_preview(image, detection, fitted_contour)
         preview_msg = Image()
         preview_msg.height, preview_msg.width = preview.shape[:2]
