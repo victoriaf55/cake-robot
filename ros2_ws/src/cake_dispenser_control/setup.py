@@ -11,7 +11,7 @@ setup(
     data_files=[
         ('share/ament_index/resource_index/packages',
          ['resource/' + package_name]),
-        ('share/' + package_name, ['package.xml']),
+        ('share/' + package_name, ['package.xml', 'README.md']),
         ('share/' + package_name + '/config', glob('config/*.yaml')),
         ('share/' + package_name + '/launch', glob('launch/*.launch.py')),
     ],
@@ -26,6 +26,9 @@ setup(
         'console_scripts': [
             'motor = cake_dispenser_control.motor:main',
             'scene = cake_dispenser_control.scene:main',
+            'gazebo_scene = cake_dispenser_control.gazebo_scene:main',
+            'draw_demo = cake_dispenser_control.draw_simulation:main',
+            'prepare_demo = cake_dispenser_control.test_drawing_pose:main',
             'flow = cake_dispenser_control.flow:main',
             'frosting = cake_dispenser_control.frosting:main',
             'demo_nozzle = cake_dispenser_control.demo_nozzle:main',

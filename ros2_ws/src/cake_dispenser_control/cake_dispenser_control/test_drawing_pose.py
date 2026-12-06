@@ -19,9 +19,9 @@ def main():
     node = Node("dispenser_drawing_pose_test")
     node.declare_parameter("execute", False)
     node.declare_parameter("cartesian", False)
-    node.declare_parameter("target_x", 0.30)
+    node.declare_parameter("target_x", 0.4576)
     node.declare_parameter("target_y", 0.0)
-    node.declare_parameter("target_z", 0.40)
+    node.declare_parameter("target_z", 0.0699)
     node.declare_parameter("nozzle_yaw_deg", 0.0)
 
     moveit = MoveIt2(

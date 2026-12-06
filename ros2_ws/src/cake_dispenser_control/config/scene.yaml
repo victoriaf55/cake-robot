@@ -1,4 +1,6 @@
-cake_scene:
+# Shared by cake_scene and gazebo_cake_scene. Coordinates are in base_link.
+# Gazebo mirror adds gazebo_base_height_m, matching the arm spawn height.
+/**:
   ros__parameters:
     reference_frame: base_link
     center_x: 0.6
@@ -13,3 +15,4 @@ cake_scene:
     gazebo_base_height_m: 0.3
     table_center_x: 0.0
     table_center_y: 0.0
+    gazebo_world: empty

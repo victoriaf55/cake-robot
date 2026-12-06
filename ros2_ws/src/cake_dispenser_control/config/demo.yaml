@@ -1,0 +1,25 @@
+# Optional demonstration only. Values reproduce the verified full-size circle.
+# Keep path geometry consistent with scene.yaml if relocating the cake.
+dispenser_design_simulation:
+  ros__parameters:
+    use_sim_time: true
+    execute: false
+    dispense: false
+    design: circle
+    center_x: 0.60
+    center_y: 0.0
+    cake_top_z: 0.0199
+    drawing_radius_m: 0.1424
+    nozzle_gap_m: 0.002
+    clearance_m: 0.020
+    bead_diameter_m: 0.0025
+
+dispenser_drawing_pose_test:
+  ros__parameters:
+    use_sim_time: true
+    execute: false
+    cartesian: false
+    target_x: 0.4576
+    target_y: 0.0
+    target_z: 0.0699
+    nozzle_yaw_deg: 0.0

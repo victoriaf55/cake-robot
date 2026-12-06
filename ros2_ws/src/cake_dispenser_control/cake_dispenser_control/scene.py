@@ -1,7 +1,5 @@
 """Display a primitive cake/table and register them with MoveIt."""
 
-import math
-
 import rclpy
 from geometry_msgs.msg import Pose
 from moveit_msgs.msg import CollisionObject
@@ -10,54 +8,31 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from shape_msgs.msg import SolidPrimitive
 from visualization_msgs.msg import Marker, MarkerArray
+from .scene_geometry import SCENE_DEFAULTS, scene_objects
 
 
 class CakeScene(Node):
     def __init__(self):
         super().__init__("cake_scene")
 
-        defaults = {
-            "reference_frame": "base_link",
-            "center_x": 0.31,
-            "center_y": 0.0,
-            "cake_diameter_m": 0.040,
-            "cake_height_m": 0.020,
-            "tabletop_z": 0.378,
-            "table_size_m": [0.20, 0.20, 0.04],
-            "gazebo_base_height_m": 0.30,
-        }
-        defaults.update({"table_center_x": 0.0, "table_center_y": 0.0})
-        for name, value in defaults.items():
+        for name, value in SCENE_DEFAULTS.items():
             self.declare_parameter(name, value)
-
-        get = lambda name: self.get_parameter(name).value
-        self.frame = get("reference_frame")
-        x, y = float(get("center_x")), float(get("center_y"))
-        diameter = float(get("cake_diameter_m"))
-        height = float(get("cake_height_m"))
-        top = float(get("tabletop_z"))
-        table = list(get("table_size_m"))
-
-        values = [x, y, diameter, height, top] + table
-        if (len(table) != 3 or not all(math.isfinite(v) for v in values)
-                or min(diameter, height, *table) <= 0):
-            raise ValueError("Scene dimensions must be finite and positive")
-
+        parameters = {
+            name: self.get_parameter(name).value for name in SCENE_DEFAULTS
+        }
+        self.frame = parameters['reference_frame']
         self.objects = []
         self.markers = []
-
-        self.add_object(
-            "cake_demo_table", SolidPrimitive.BOX, table,
-            (float(get("table_center_x")), float(get("table_center_y")), top - table[2] / 2),
-            Marker.CUBE, table, (0.40, 0.25, 0.12),
-        )
-        self.add_object(
-            "cake_demo_cake", SolidPrimitive.CYLINDER,
-            [height, diameter / 2],
-            (x, y, top + height / 2),
-            Marker.CYLINDER, [diameter, diameter, height],
-            (0.35, 0.16, 0.07),
-        )
+        for obj in scene_objects(parameters):
+            is_box = obj.kind == 'box'
+            self.add_object(
+                obj.name,
+                SolidPrimitive.BOX if is_box else SolidPrimitive.CYLINDER,
+                list(obj.dimensions), obj.position,
+                Marker.CUBE if is_box else Marker.CYLINDER,
+                obj.marker_scale, obj.color,
+            )
+        top = parameters['tabletop_z'] + parameters['cake_height_m']
 
         qos = QoSProfile(
             depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL
@@ -73,7 +48,7 @@ class CakeScene(Node):
         self.create_timer(1.0, self.update)
 
         self.get_logger().info(
-            f"Cake top: {top + height:.3f} m in {self.frame}"
+            f"Cake top: {top:.4f} m in {self.frame}"
         )
 
     def add_object(self, name, shape_type, dimensions, position,

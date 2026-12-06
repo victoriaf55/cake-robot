@@ -3,6 +3,7 @@
 import os
 
 import xacro
+import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
@@ -22,6 +23,11 @@ def generate_launch_description():
     description_share = get_package_share_directory("cake_dispenser_description")
     kortex_share = get_package_share_directory("kortex_description")
     gazebo_share = get_package_share_directory("ros_gz_sim")
+
+    control_share = get_package_share_directory("cake_dispenser_control")
+    with open(os.path.join(control_share, "config", "scene.yaml")) as stream:
+        scene = yaml.safe_load(stream)["/**"]["ros__parameters"]
+    base_height = float(scene["gazebo_base_height_m"])
 
     controllers = os.path.join(
         description_share, "config", "gazebo_controllers.yaml"
@@ -68,7 +74,7 @@ def generate_launch_description():
             "-string", description,
             "-name", "cake_robot",
             "-allow_renaming", "false",
-            "-z", "0.3",
+            "-z", str(base_height),
         ],
         output="screen",
     )

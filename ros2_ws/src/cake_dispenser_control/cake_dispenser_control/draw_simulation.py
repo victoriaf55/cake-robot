@@ -1,4 +1,4 @@
-"""Simulation circle with dispensing proportional to measured nozzle speed."""
+"""Optional simulation demo reusing team waypoints; not the team drawing entry point."""
 
 import copy
 import math
@@ -31,14 +31,14 @@ def main():
     node = Node("dispenser_design_simulation")
     node.declare_parameter("execute", False)
     node.declare_parameter("design", "circle")
-    node.declare_parameter("center_x", 0.31)
+    node.declare_parameter("center_x", 0.60)
     node.declare_parameter("center_y", 0.0)
     node.declare_parameter("cake_top_z", 0.0199)
-    node.declare_parameter("drawing_radius_m", 0.010)
+    node.declare_parameter("drawing_radius_m", 0.1424)
     node.declare_parameter("nozzle_gap_m", 0.002)
     node.declare_parameter("clearance_m", 0.020)
     node.declare_parameter("dispense", False)
-    node.declare_parameter("bead_diameter_m", 0.003)
+    node.declare_parameter("bead_diameter_m", 0.0025)
     diameter = float(node.get_parameter("bead_diameter_m").value)
     if not math.isfinite(diameter) or not 0 < diameter <= 0.010:
         raise ValueError("Bead diameter must be above 0 and at most 10 mm")
@@ -206,7 +206,7 @@ def main():
         qnorm = q.x*q.x + q.y*q.y + q.z*q.z + q.w*q.w
         if qnorm <= 0 or 1 - 2*(q.x*q.x + q.y*q.y)/qnorm > -0.98:
             raise RuntimeError(
-                "First run test_drawing_pose.py to point the nozzle downward"
+                "First run prepare_demo to point the nozzle downward"
             )
 
         if execute and extrude:

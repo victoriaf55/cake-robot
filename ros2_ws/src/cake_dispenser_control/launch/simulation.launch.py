@@ -1,9 +1,10 @@
 """Combined Gazebo, MoveIt, motor, flow and frosting simulation."""
 
 from launch import LaunchDescription
-from launch.actions import IncludeLaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import PathJoinSubstitution
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 
@@ -20,8 +21,18 @@ def generate_launch_description():
         )
 
     return LaunchDescription([
+        DeclareLaunchArgument(
+            "gazebo_scene", default_value="true",
+            description="Spawn the visual cake/table mirror in Gazebo"),
         include("gazebo.launch.py"),
         include("moveit.launch.py"),
+        Node(
+            package="cake_dispenser_control",
+            executable="gazebo_scene",
+            parameters=[PathJoinSubstitution([share, "config", "scene.yaml"])],
+            condition=IfCondition(LaunchConfiguration("gazebo_scene")),
+            output="screen",
+        ),
 
         Node(
             package="cake_dispenser_control",
