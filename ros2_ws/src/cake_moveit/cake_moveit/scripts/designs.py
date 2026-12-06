@@ -10,6 +10,18 @@ from cake_moveit.scripts.cake_coordinates import CakeGeometry
 DESIGNS = {'1': 'circle', '2': 'star', '3': 'smiley'}
 
 
+def parse_design_choice(value):
+    """Map a terminal choice to a design key, or None for an exit request."""
+    value = value.strip().lower()
+    if value in ('n', 'q', 'quit', 'exit'):
+        return None
+    if value in DESIGNS:
+        return value
+    if value in DESIGNS.values():
+        return next(key for key, name in DESIGNS.items() if name == value)
+    raise ValueError('Enter 1 (circle), 2 (star), 3 (smiley), or n (exit).')
+
+
 @dataclass(frozen=True)
 class DrawingArea:
     """A horizontal disk contained in the cake footprint, in base_link meters."""

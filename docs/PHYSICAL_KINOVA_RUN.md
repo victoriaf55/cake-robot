@@ -1,0 +1,153 @@
+# Physical Kinova cake-decorating run
+
+This path uses the course's `kinova-moveit` hardware stack, one initial D435i
+detection, the standard MoveIt `end_effector_link`, and the serial Arduino
+dispenser. The drawing node converts every desired nozzle pose through the full
+fixed dispenser transform before asking MoveIt to plan. It does not require a
+ROS RPM subscriber.
+
+## Values that must be measured
+
+Do not use placeholder transforms for a contact-height run. Measure and update:
+
+- Camera pose relative to `base_link`: `camera_x`, `camera_y`, `camera_z`,
+  `camera_roll`, `camera_pitch`, and `camera_yaw`.
+- Dispenser pose relative to `end_effector_link`: `dispenser_xyz` and
+  `dispenser_rpy` in both `config/hardware*.yaml` files.
+- Nozzle-tip position relative to the dispenser: `nozzle_xyz` in those files.
+- The matching dispenser values in `launch/hardware_vision.launch.py`; those TFs
+  are for inspection, while the YAML values control motion.
+- Tabletop Z relative to `base_link` and actual cake height.
+
+The saved dispenser transform is the current CAD estimate, not a physical
+calibration. Check the camera transform by comparing a detected point with a
+measured point in `base_link`. Check the tool transform with a removable pointer
+before installing icing.
+
+## One-time Arduino setup
+
+Upload `ros2_ws/src/cake_moveit/firmware/icing_stepper/icing_stepper.ino`. Close
+the Arduino Serial Monitor afterward. This firmware makes no movement at boot,
+accepts `HELLO`, `RATE`, `ON`, `OFF`, and `PING`, stops after 750 ms without a
+heartbeat, and enforces 52 mm cumulative forward travel. Establish the physical
+plunger start before every board reset; its travel counter is RAM-only.
+
+`plunger_speed_mm_s` in `hardware.yaml` defaults to 0.25 mm/s and is sent with a
+`RATE` command. Calibrate it with icing before a full design. The accepted range
+is 0.05--5.0 mm/s. Lower rates consume the 52 mm travel more slowly.
+
+## Host and container
+
+Follow the course's Kinova and RealSense host setup first. On the lab computer,
+verify the arm is reachable and the camera is USB 3:
+
+```bash
+ping -c 2 192.168.1.10
+lsusb | grep 8086
+lsusb -t
+```
+
+Start one Kinova container with access to the dynamically created RealSense
+devices and the Arduino serial device:
+
+```bash
+xhost +local:docker
+docker run --rm -it --name kinova --net=host --gpus all \
+  -e DISPLAY="$DISPLAY" \
+  -e ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST \
+  -v /tmp/.X11-unix:/tmp/.X11-unix:ro \
+  -v "$HOME/workspaces:/root/workspaces" \
+  -v /dev:/dev \
+  --device-cgroup-rule "c 81:* rmw" \
+  --device-cgroup-rule "c 166:* rmw" \
+  --device-cgroup-rule "c 189:* rmw" \
+  ghcr.io/mems-intro-to-robotics/mems-robotics-toolkit:kinova-jazzy-latest
+```
+
+If the host has no NVIDIA runtime, omit `--gpus all`. Inside the container:
+
+```bash
+cd /root/workspaces/cake-robot/ros2_ws
+source /opt/ros/jazzy/setup.bash
+colcon build --symlink-install --packages-up-to cake_dispenser_control
+source install/setup.bash
+ros2 pkg prefix realsense2_camera
+rs-enumerate-devices -s
+ls -l /dev/ttyACM0
+```
+
+If `realsense2_camera` is absent, install it inside this disposable container:
+
+```bash
+apt-get update
+apt-get install -y ros-jazzy-realsense2-camera
+```
+
+## Run
+
+Use the Kinova web interface to put the arm in **Home**, verify a green status,
+close the web interface, and keep the E-stop in reach.
+
+Terminal 1 inside the container:
+
+```bash
+source /root/workspaces/cake-robot/ros2_ws/install/setup.bash
+kinova-moveit
+```
+
+Do not also run `kinova-driver`; `kinova-moveit` already starts the Kortex driver,
+controllers, MoveIt, and RViz.
+
+Terminal 2, replacing all six calibrated camera values:
+
+```bash
+source /root/workspaces/cake-robot/ros2_ws/install/setup.bash
+ros2 launch cake_moveit hardware_vision.launch.py \
+  camera_x:=0.0 camera_y:=0.0 camera_z:=0.0 \
+  camera_roll:=0.0 camera_pitch:=0.0 camera_yaw:=0.0
+```
+
+Terminal 3, verify that the result is recent and `geometry_valid` is true:
+
+```bash
+source /root/workspaces/cake-robot/ros2_ws/install/setup.bash
+ros2 topic echo /cake_detection/result --once
+ros2 run tf2_ros tf2_echo base_link camera_color_optical_frame
+ros2 run tf2_ros tf2_echo base_link dispenser_nozzle_tip
+```
+
+First execute the path 100 mm above the detected surface with no motor commands:
+
+```bash
+ros2 run cake_moveit draw_design --source cv --ros-args \
+  --params-file "$(ros2 pkg prefix --share cake_moveit)/config/hardware_dry_run.yaml"
+```
+
+Enter `1`, `2`, or `3`; enter `n` to finish. The node captures one fresh cake
+detection at startup and uses it throughout the session.
+
+After the elevated run and tool/camera checks succeed, establish the plunger
+start, install the icing, and run at the detected surface:
+
+```bash
+ros2 run cake_moveit draw_design --source cv --ros-args \
+  --params-file "$(ros2 pkg prefix --share cake_moveit)/config/hardware.yaml"
+```
+
+The node sends `ON` only for drawing strokes. It sends `OFF` before every lift,
+transfer, return, error, and normal shutdown. `Ctrl+C` requests OFF and a return
+to the session hover while ROS remains available. The Arduino watchdog is the
+independent fallback if communication stops.
+
+## What is and is not modeled
+
+The detector publishes the cake center, top Z, and radius in `base_link`. The
+drawing node subtracts the configured inset and creates matching MoveIt table and
+cake collision objects. The standard Kinova MoveIt model does not contain the
+dispenser mesh; motion uses the calibrated rigid transform, and the elevated dry
+run is required to check dispenser-body clearance. The physical arm, camera
+transform, tool transform, icing flow, and remaining syringe volume cannot be
+validated by repository tests.
+
+Stop the drawing command first, then vision, then `kinova-moveit`. Use the E-stop
+immediately if observed motion differs from RViz or approaches an obstacle.

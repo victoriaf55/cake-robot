@@ -37,6 +37,15 @@ class IcingTest(unittest.TestCase):
         self.assertTrue(motor.set_enabled(False))
         self.assertEqual(transport.commands, ['ON', 'OFF'])
 
+    def test_configurable_plunger_rate(self):
+        transport = Transport()
+        motor = SerialIcing(transport)
+        self.assertTrue(motor.set_rate(0.25))
+        self.assertEqual(transport.commands, ['RATE 0.250'])
+        for value in (0.0, 5.1):
+            with self.assertRaises(ValueError):
+                motor.set_rate(value)
+
     def test_timeout_and_fault_latch_allow_stop(self):
         for reply in (b'', b'ERR LIMIT\n', b'ACK PING\n'):
             transport = Transport()
@@ -69,6 +78,7 @@ class IcingTest(unittest.TestCase):
             (folder / 'Arduino.h').write_text('''
 #include <string>
 #include <cstdint>
+#include <cstdlib>
 using byte = unsigned char;
 const int LOW=0, HIGH=1, OUTPUT=1;
 unsigned long clockUs=0;
@@ -93,15 +103,17 @@ void send(const char* s) { Serial.input=s; loop(); }
 int main() {
   setup(); loop(); assert(pulses==0 && !dispensing);
   send("HELLO\\n"); assert(!dispensing);
+  send("RATE 0.500\\n");
+  assert(periodUs==(unsigned long)(1000000.0/(0.5*STEPS_PER_MM)));
   send("ON\\n"); assert(dispensing);
-  clockUs+=PERIOD_US; loop(); assert(pulses==1);
+  clockUs+=periodUs; loop(); assert(pulses==1);
   send("OFF\\n"); clockUs+=10000; loop(); assert(pulses==1);
   send("ON\\n"); clockUs+=WATCHDOG_MS*1000; loop();
   assert(!dispensing && !strcmp(fault,"WATCHDOG"));
   send("ON\\n"); assert(!dispensing);
   send("OFF\\n"); assert(!dispensing);
   fault=nullptr; steps=MAX_STEPS-1;
-  send("ON\\n"); clockUs+=PERIOD_US; loop();
+  send("ON\\n"); clockUs+=periodUs; loop();
   assert(!dispensing && steps==MAX_STEPS && !strcmp(fault,"LIMIT"));
   send("HELLO\\n"); send("ON\\n"); assert(!dispensing);
   fault=nullptr; steps=0; send("ON\\n"); send("invalid\\n");

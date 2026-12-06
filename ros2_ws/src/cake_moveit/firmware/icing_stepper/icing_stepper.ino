@@ -6,15 +6,14 @@
 const int stepPin = 2, dirPin = 5;
 const bool DOWN = LOW;
 const float STEPS_PER_MM = 200.0 * 32 / 8.0;
-const float SPEED_MM_S = 2.0;
 const float TRAVEL_MM = 52.0;
 const unsigned long MAX_STEPS = (unsigned long)(TRAVEL_MM * STEPS_PER_MM);
-const unsigned long PERIOD_US = (unsigned long)(1000000.0 / (SPEED_MM_S * STEPS_PER_MM));
 const unsigned long WATCHDOG_MS = 750;
 unsigned long steps = 0, lastContact = 0, lastStep = 0;
+unsigned long periodUs = (unsigned long)(1000000.0 / (0.25 * STEPS_PER_MM));
 bool dispensing = false;
 const char *fault = nullptr;
-char command[16];
+char command[24];
 byte used = 0;
 bool overflow = false;
 
@@ -33,6 +32,11 @@ void handleCommand() {
   command[used] = '\0';
   if (!strcmp(command, "OFF") || !strcmp(command, "HELLO")) {
     stopMotor();
+    Serial.print("ACK "); Serial.println(command);
+  } else if (!strncmp(command, "RATE ", 5)) {
+    float rate = atof(command + 5);
+    if (rate < 0.05 || rate > 5.0) { fail("COMMAND"); return; }
+    periodUs = (unsigned long)(1000000.0 / (rate * STEPS_PER_MM));
     Serial.print("ACK "); Serial.println(command);
   } else if (!strcmp(command, "ON") || !strcmp(command, "PING")) {
     if (fault) {
@@ -78,7 +82,7 @@ void loop() {
     fail("WATCHDOG"); return;
   }
   unsigned long now = micros();
-  if ((unsigned long)(now - lastStep) >= PERIOD_US) {
+  if ((unsigned long)(now - lastStep) >= periodUs) {
     lastStep = now;  // Never burst to catch up after delayed processing.
     digitalWrite(stepPin, HIGH);
     delayMicroseconds(3);

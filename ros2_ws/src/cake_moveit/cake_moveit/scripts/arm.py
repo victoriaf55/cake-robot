@@ -31,6 +31,9 @@ class ArmNode(Node):
 
     def __init__(self, name: str) -> None:
         super().__init__(name)
+        self.declare_parameter('velocity_scaling', SPEED)
+        self.declare_parameter('acceleration_scaling', SPEED)
+        self.declare_parameter('cartesian_max_step', 0.005)
         self.moveit2 = MoveIt2(
             node=self,
             joint_names=ARM_JOINTS,
@@ -114,6 +117,7 @@ class ArmNode(Node):
         z: float,
         cartesian: bool = False,
         attempts: int = 3,
+        orientation: tuple[float, float, float, float] = TOP_DOWN,
     ) -> bool:
         """Move end_effector_link to (x, y, z) in base_link, tool pointing down.
 
@@ -127,15 +131,20 @@ class ArmNode(Node):
             pose.orientation.y,
             pose.orientation.z,
             pose.orientation.w,
-        ) = TOP_DOWN
-        self.moveit2.max_velocity = SPEED
-        self.moveit2.max_acceleration = SPEED
+        ) = orientation
+        speed = float(self.get_parameter('velocity_scaling').value)
+        acceleration = float(self.get_parameter('acceleration_scaling').value)
+        max_step = float(self.get_parameter('cartesian_max_step').value)
+        if not 0 < speed <= 1 or not 0 < acceleration <= 1 or max_step <= 0:
+            raise ValueError('Motion scaling must be in (0,1] and max step positive')
+        self.moveit2.max_velocity = speed
+        self.moveit2.max_acceleration = acceleration
         try:
             for attempt in range(1, attempts + 1):
                 trajectory = self.moveit2.plan(
                     pose=pose,
                     cartesian=cartesian,
-                    max_step=0.005,
+                    max_step=max_step,
                     cartesian_fraction_threshold=1.0 if cartesian else 0.0,
                 )
                 if trajectory is None:

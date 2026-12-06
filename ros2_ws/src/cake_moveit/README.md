@@ -1,11 +1,11 @@
 # Cake design simulation
 
-`draw_design` now accepts a design key: **1 / circle**, **2 / star**, or
-**3 / smiley**. These commands replace the older circle-only invocation in the
-repository README. The arm configuration remains the midterm's six-joint Kinova
-Gen3 Lite (`arm`, `base_link`, `end_effector_link`). Start your course's external
-robot simulator, controllers, MoveIt, and RViz first; those launch packages are
-not included in this repository.
+`draw_design` has three choices: **1 / circle**, **2 / star**, and
+**3 / smiley**. Run it without a design key for an interactive session, or give
+one key for a single design. The arm configuration remains the midterm's six-joint
+Kinova Gen3 Lite (`arm`, `base_link`, `end_effector_link`). Start your course's
+external robot simulator, controllers, MoveIt, and RViz first; those launch
+packages are not included in this repository.
 
 Build in your ROS environment:
 
@@ -22,28 +22,37 @@ simulated tool's length. `use_sim_time` must match your simulator.
 ```bash
 ros2 run cake_moveit pen --ros-args -p use_sim_time:=true -p nozzle_offset:=0.10 -p width:=0.004
 # Separate terminal, with the same workspace sourced:
-ros2 run cake_moveit draw_design 3 --source configured --ros-args -p use_sim_time:=true -p nozzle_offset:=0.10 -p visualize_pen:=true
+ros2 run cake_moveit draw_design --source configured --ros-args -p use_sim_time:=true -p nozzle_offset:=0.10 -p visualize_pen:=true
 ```
 
 Add a Marker display for `/pen_trail` in RViz, fixed frame `base_link`. The trail
 records measured TF motion at the nozzle tip while icing is enabled. If your URDF
 already provides a nozzle-tip frame, set the pen's `tip` to it and leave the pen's
 `nozzle_offset` at zero. The motion node still needs the end-effector-to-tip length.
-Repeat the command with `1` or `2` for the other designs. Each invocation clears
-the old trail when visualization is enabled and ends lifted above the final stroke.
+After reaching the safe hover above the cake center, the interactive command prompts:
+
+```text
+Design: [1] circle  [2] star  [3] smiley  [n] exit:
+```
+
+Each choice draws onto the same cake geometry and returns to that shared safe
+hover. Enter `n`, `q`, `quit`, or `exit` to turn icing off and finish.
+The RViz trail is cleared once at session startup, so sequential designs remain
+visible together. To retain the former one-design behavior, supply a key:
+`ros2 run cake_moveit draw_design 3 --source configured ...`.
 
 For CV placement, run the existing RealSense driver and calibrated camera mount
 TF from `project_cameras`, then:
 
 ```bash
 ros2 run cake_moveit detect_cake
-ros2 run cake_moveit draw_design 2 --source cv --ros-args -p nozzle_offset:=0.10 -p visualize_pen:=true
+ros2 run cake_moveit draw_design --source cv --ros-args -p nozzle_offset:=0.10 -p visualize_pen:=true
 ```
 
 Match `use_sim_time` across all nodes when using a simulated camera. CV is the
 default source; it never silently falls back to the configured cake. The drawing
 node waits up to 10 seconds for a new valid `/cake_detection/result` message and
-freezes that geometry for the run. The cake must stay stationary. The detector
+freezes that geometry for the whole interactive session. The cake must stay stationary. The detector
 processes each received image once rather than repeatedly publishing a frozen
 image. The updated detector matches color/depth timestamps and rejects stale
 frames before publishing metric geometry.
@@ -121,9 +130,9 @@ Upload **`firmware/icing_stepper/icing_stepper.ino`** to your Arduino instead, u
 the Arduino IDE with your actual board selected. This is a source-tree file; it
 is not installed by colcon. Close the IDE Serial Monitor before running ROS.
 
-The new firmware retains STEP pin 2, DIR pin 5, DOWN=LOW, 800 steps/mm, nominal
-2 mm/s plunger speed, and a 52 mm cumulative forward travel budget. Confirm these
-match the driver microstepping and mechanics. There is no automatic boot motion,
+The new firmware retains STEP pin 2, DIR pin 5, DOWN=LOW, 800 steps/mm, a
+configurable 0.05--5.0 mm/s plunger speed, and a 52 mm cumulative forward travel
+budget. Confirm these match the driver microstepping and mechanics. There is no automatic boot motion,
 retraction, or homing. OFF stops stepping and holds position; it does not reverse
 or depressurize the syringe. Before each board reset/power cycle, establish the
 physical starting position: the travel counter is RAM-only and resets to zero.
@@ -143,7 +152,8 @@ ros2 run cake_moveit draw_design 2 --source cv --ros-args -p nozzle_offset:=0.10
 serial parameters for simulation. Do not select serial mode during a simulated
 arm run unless you intend to operate the physical dispenser.
 
-At 115200 baud, newline-terminated commands are `HELLO`, `ON`, `OFF`, and `PING`.
+At 115200 baud, newline-terminated commands are `HELLO`, `RATE <mm/s>`, `ON`,
+`OFF`, and `PING`.
 Success replies are `ACK <command>`. HELLO stops stepping but does not reset the
 travel count or clear faults. ON starts/resumes forward dispensing; OFF stops
 without retracting. A background Python thread sends PING every 200 ms, including
@@ -157,13 +167,16 @@ communication failures latch locally and prevent another ON. It attempts OFF on
 failure and shutdown. The drawing node checks motor faults before and after each
 arm segment; it does not cancel an already executing segment. A firmware ACK
 confirms command processing, not actual plunger movement or icing flow—there is
-no encoder or flow sensor. The 52 mm budget allows about 26 seconds of cumulative
-ON time at the nominal speed, potentially shorter than an entire design.
+no encoder or flow sensor. The 52 mm budget allows `52 / rate` seconds of
+cumulative ON time and can still be shorter than an entire design.
 
 Serial read/write behavior follows the
 [pySerial API](https://pyserial.readthedocs.io/en/latest/pyserial_api.html).
 Local tests exercise ACKs, timeouts, fault latching, cleanup, and firmware boot,
 ON/OFF, watchdog, and travel-limit behavior using mocked Arduino I/O. They do not
 replace compilation for the actual board or ROS/USB/motor testing. In particular,
-the segment-by-segment arm planner can leave extrusion on during planning pauses;
-continuous motion and dispensing calibration remain necessary before decorating.
+the physical flow rate and transform calibration still require hardware checks.
+
+For the physical Kinova, calibrated D435i, full dispenser transform, elevated dry
+run, and final serial-icing commands, follow
+[`docs/PHYSICAL_KINOVA_RUN.md`](../../../docs/PHYSICAL_KINOVA_RUN.md).

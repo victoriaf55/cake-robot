@@ -22,6 +22,9 @@ def generate_launch_description():
 
     return LaunchDescription([
         DeclareLaunchArgument(
+            "cv", default_value="false",
+            description="Run synthetic RGB-D camera and cake detector"),
+        DeclareLaunchArgument(
             "gazebo_scene", default_value="true",
             description="Spawn the visual cake/table mirror in Gazebo"),
         include("gazebo.launch.py"),
@@ -72,6 +75,21 @@ def generate_launch_description():
                 PathJoinSubstitution([share, "config", "scene.yaml"]),
                 {"use_sim_time": True},
             ],
+            output="screen",
+        ),
+        Node(
+            package="cake_dispenser_control",
+            executable="synthetic_camera",
+            parameters=[PathJoinSubstitution([share, "config", "scene.yaml"]),
+                        {"use_sim_time": True}],
+            condition=IfCondition(LaunchConfiguration("cv")),
+            output="screen",
+        ),
+        Node(
+            package="cake_moveit",
+            executable="detect_cake",
+            parameters=[{"use_sim_time": True}],
+            condition=IfCondition(LaunchConfiguration("cv")),
             output="screen",
         ),
     ])

@@ -5,14 +5,21 @@ dispenser_design_simulation:
     use_sim_time: true
     execute: false
     dispense: false
+    interactive: false
     design: circle
+    geometry_source: configured
     center_x: 0.60
     center_y: 0.0
     cake_top_z: 0.0199
     drawing_radius_m: 0.1424
+    inset_m: 0.010
+    detection_timeout_s: 10.0
     nozzle_gap_m: 0.002
     clearance_m: 0.020
+    home_clearance_m: 0.050
     bead_diameter_m: 0.0025
+    segments: 64
+    auto_prepare: true
 
 dispenser_drawing_pose_test:
   ros__parameters:

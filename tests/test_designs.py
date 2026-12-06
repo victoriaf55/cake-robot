@@ -5,10 +5,21 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'ros2_ws/src/cake_moveit'))
-from cake_moveit.scripts.designs import DrawingArea, execute_strokes, strokes
+from cake_moveit.scripts.designs import (
+    DrawingArea, execute_strokes, parse_design_choice, strokes,
+)
 
 
 class DesignsTest(unittest.TestCase):
+    def test_design_choice(self):
+        self.assertEqual(parse_design_choice(' 1 '), '1')
+        self.assertEqual(parse_design_choice('STAR'), '2')
+        self.assertEqual(parse_design_choice('smiley'), '3')
+        for value in ('n', 'quit', 'EXIT'):
+            self.assertIsNone(parse_design_choice(value))
+        with self.assertRaises(ValueError):
+            parse_design_choice('4')
+
     def detection(self):
         return dict(frame_id='base_link', units='m', shape='circle',
                     center_base_m=[0.3, 0.0, 0.02], boundary_sample_count=32,

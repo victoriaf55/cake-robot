@@ -32,6 +32,7 @@ setup(
             'flow = cake_dispenser_control.flow:main',
             'frosting = cake_dispenser_control.frosting:main',
             'demo_nozzle = cake_dispenser_control.demo_nozzle:main',
+            'synthetic_camera = cake_dispenser_control.synthetic_camera:main',
         ],
     },
 )

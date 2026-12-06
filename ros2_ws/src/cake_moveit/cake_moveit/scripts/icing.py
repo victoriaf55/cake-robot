@@ -54,6 +54,13 @@ class SerialIcing:
         """Return only after firmware acknowledges the requested state."""
         return self._request('ON' if enabled else 'OFF')
 
+    def set_rate(self, millimeters_per_second):
+        """Set a fixed physical plunger rate before drawing."""
+        value = float(millimeters_per_second)
+        if not 0.05 <= value <= 5.0:
+            raise ValueError('plunger speed must be between 0.05 and 5.0 mm/s')
+        return self._request(f'RATE {value:.3f}')
+
     def _heartbeat(self):
         while not self._stop.wait(0.2):
             if not self._request('PING'):

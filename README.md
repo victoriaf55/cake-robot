@@ -14,10 +14,11 @@ ROS 2 Jazzy / Kinova Gen3 Lite Docker image.
 | Dispenser model | `ros2_ws/src/cake_dispenser_description` | CAD meshes, perpendicular mounting, nozzle frame, plate joint, planning model and controllers |
 | Dispenser simulation | [cake_dispenser_control](ros2_ws/src/cake_dispenser_control/README.md) | Motor simulation, flow estimate, command-gated 3D frosting, scene and optional demonstration runner |
 | Integration handoff | [Dispenser handoff](docs/DISPENSER_HANDOFF.md) | Topic contracts, frame conventions, contribution boundaries and validation status |
+| Physical operation | [Physical Kinova run](docs/PHYSICAL_KINOVA_RUN.md) | Real arm, D435i, calibrated nozzle transform, and serial icing procedure |
 
-The optional `draw_demo` command reuses the team's `designs.py` waypoint generator.
-It is a dispenser demonstration, not a replacement for the team's `draw_design`
-entry point. Team files under `cake_moveit` are unchanged by the handoff update.
+The integrated `draw_demo` command reuses the team's `designs.py` waypoint
+generator and `/cake_detection/result`. It plans for the actual mounted nozzle,
+controls simulated extrusion during strokes, and supports repeated designs.
 
 ## Run the configured dispenser demonstration
 
@@ -60,12 +61,14 @@ From a new host VM terminal, run `docker exec -it cake_robot bash`, then:
 
 ```bash
 source ~/workspaces/cake-robot/ros2_ws/install/setup.bash
-# Plan the verified starting hover, then execute it.
-ros2 launch cake_dispenser_control demo.launch.py action:=prepare
-ros2 launch cake_dispenser_control demo.launch.py action:=prepare execute:=true
-# Plan the full circle, then execute with simulated dispensing.
+# Plan the full circle, then execute with simulated dispensing. The draw runner
+# automatically prepares the downward nozzle and returns home afterward.
 ros2 launch cake_dispenser_control demo.launch.py
 ros2 launch cake_dispenser_control demo.launch.py execute:=true dispense:=true
+
+# Interactive overlay mode: enter 1, 2, or 3 repeatedly; enter n to exit.
+ros2 launch cake_dispenser_control demo.launch.py \
+  interactive:=true execute:=true dispense:=true
 ```
 
 The circle is 284.8 mm in diameter on a configured 304.8 mm cake, centered at
@@ -74,14 +77,39 @@ The estimated bead diameter is 2.5 mm. The drawing portion previously took about
 89 simulation seconds; wall-clock duration depends on VM performance.
 
 The launch defaults to planning only. `execute:=true` permits arm motion;
-`dispense:=true` additionally permits frosting during drawing strokes. The first
-approach requires the prepared downward nozzle orientation. Star and smiley
+`dispense:=true` additionally permits frosting during drawing strokes. The runner
+first plans the mounted nozzle to a shared downward home pose. Star and smiley
 waypoints are available with `design:=star` or `design:=smiley`; only their small
 versions have been user-verified so far, so plan full-size variants first.
 
 Use `ros2 run cake_dispenser_control draw_demo` for the registered planning-only
 executable, or `prepare_demo` for the starting-pose check. Both use the saved
 working defaults; `demo.launch.py` exposes the same configuration explicitly.
+
+## Run with computer vision in simulation
+
+Start the combined simulation with its deterministic overhead RGB-D camera and
+the existing `cake_moveit` detector:
+
+```bash
+ros2 launch cake_dispenser_control simulation.launch.py cv:=true
+```
+
+In the second sourced shell, confirm the detector and draw from its geometry:
+
+```bash
+ros2 topic echo /cake_detection/result --once
+ros2 launch cake_dispenser_control demo.launch.py geometry_source:=cv \
+  interactive:=true execute:=true dispense:=true
+```
+
+The draw command waits for a fresh detection, subtracts a 10 mm edge inset, and
+scales each normalized design to the resulting radius. It uses the detected
+center and cake-top Z for placement. One detection is captured per command, so
+several selected designs overlay consistently. The synthetic source exercises
+the real image segmentation, aligned depth projection, and TF transform. It is a
+deterministic CV integration test rather than a model of lighting, occlusion,
+camera noise, or a physical RealSense sensor.
 
 ## Important limits
 
@@ -93,8 +121,9 @@ working defaults; `demo.launch.py` exposes the same configuration explicitly.
 - Starting a fresh simulation resets virtual plate position and frosting history.
   A full circle consumes about 43.9 mm of the configured 57 mm stroke. Clearing
   frosting only clears the display; it does not refill the virtual dispenser.
-- Live camera detections and Arduino serial control are not connected to this
-  optional demonstration. See the handoff for the existing team interfaces.
+- A live camera can publish the same result topic, but the simulated cake visual
+  and MoveIt collision object remain at the configured scene position. Keep the
+  detected cake consistent with that scene when executing in simulation.
 
 Press Ctrl+C on drawing commands and then on the simulation launch before closing
 terminal windows. Keep the original `docker run` terminal open until shutdown;

@@ -2,8 +2,8 @@
 
 This package models ideal motor-to-plate motion, estimates extrusion from measured
 positive plate displacement, and displays volume-scaled 3D frosting at the actual
-nozzle frame. Karam's dispenser work is independent of the team's original
-trajectory and serial icing code. See the [root README](../../../README.md) for
+nozzle frame. Its integrated drawing runner uses the team's design and CV output
+with the mounted dispenser model. See the [root README](../../../README.md) for
 container startup and the two-terminal demonstration.
 
 ## Commands
@@ -12,25 +12,34 @@ container startup and the two-terminal demonstration.
 # All simulation components; no automatic arm movement or extrusion.
 ros2 launch cake_dispenser_control simulation.launch.py
 
-# In a second sourced shell: plan then execute the initial hover.
-ros2 launch cake_dispenser_control demo.launch.py action:=prepare
-ros2 launch cake_dispenser_control demo.launch.py action:=prepare execute:=true
-
-# Plan then draw the verified full-size circle.
+# In a second sourced shell: plan then draw one design.
 ros2 launch cake_dispenser_control demo.launch.py
 ros2 launch cake_dispenser_control demo.launch.py execute:=true dispense:=true
+
+# Keep prompting for designs; n exits. Every design returns to shared home.
+ros2 launch cake_dispenser_control demo.launch.py \
+  interactive:=true execute:=true dispense:=true
+
+# Or start simulation.launch.py with cv:=true, then use detected geometry.
+ros2 launch cake_dispenser_control demo.launch.py geometry_source:=cv \
+  interactive:=true execute:=true dispense:=true
 ```
 
 Registered executables: `motor`, `flow`, `frosting`, `scene`, `gazebo_scene`,
-`prepare_demo`, `draw_demo`, and the older synthetic `demo_nozzle` test. The
+`prepare_demo`, `draw_demo`, `synthetic_camera`, and the older synthetic
+`demo_nozzle` test. The
 `demo_nozzle` test is not arm motion. Use only one drawing/RPM command publisher.
 The direct `draw_demo` and `prepare_demo` executables default to planning only and
 need `--ros-args -p use_sim_time:=true` when used with Gazebo.
 
 `demo.launch.py` accepts `action:=prepare|draw`, `design:=circle|star|smiley`,
+`interactive:=true|false`, `geometry_source:=configured|cv`,
 `execute:=true|false` and `dispense:=true|false`. It loads `config/demo.yaml`.
-The optional demo handles path execution only to demonstrate the dispenser;
-`cake_moveit` remains the team's main movement/vision package.
+The draw action prepares the actual nozzle automatically. With CV selected, it
+captures one fresh valid `/cake_detection/result`, applies the 10 mm inset, and
+uses that area for the whole interactive session. The synthetic camera is a
+noise-free source that exercises the real segmentation, depth, and TF code; it
+does not model RealSense noise, shadows, occlusion, or Gazebo rendering.
 
 ## Saved working configuration
 
@@ -38,7 +47,7 @@ The optional demo handles path execution only to demonstrate the dispenser;
 | --- | --- |
 | `config/dispenser.yaml` | 8 mm/rev assumed screw lead, 1:1 ratio, 57 mm stroke, 37.5 RPM cap, uncalibrated 0.0001 m2 effective-area gain; 3000 frosting markers |
 | `config/scene.yaml` | Shared wildcard ROS parameters for both scene nodes: cake center (0.60,0), diameter 0.3048 m, height 0.020 m, platform top -0.0001 m, size (1.60,1.0,0.05) m, Gazebo base height 0.30 m |
-| `config/demo.yaml` | 0.1424 m drawing radius, cake top 0.0199 m, nozzle gap 0.002 m, 2.5 mm bead, hover preparation (0.4576,0,0.0699) m |
+| `config/demo.yaml` | 0.1424 m drawing radius, cake top 0.0199 m, 10 mm CV inset, nozzle gap 0.002 m, 2.5 mm bead, common home (0.4576,0,0.0699) m |
 | Description package Xacro | Parent `end_effector_link`, mount XYZ (0.080,0,0.130) m and RPY (0,-pi/2,0), nozzle CAD position (0.00525,0,0) m |
 | Description package RViz config | Robot, cake/platform and frosting displays, camera tool and overview viewpoint |
 
@@ -160,7 +169,7 @@ Inside the sourced workspace:
 
 ```bash
 cd ~/workspaces/cake-robot/ros2_ws
-for pattern in test_deposition_model.py test_dispense_gate.py test_stamped_volume.py test_scene_geometry.py; do
+for pattern in test_deposition_model.py test_dispense_gate.py test_stamped_volume.py test_scene_geometry.py test_synthetic_camera_model.py; do
   PYTHONPATH=src/cake_dispenser_control python3 -m unittest discover \
     -s src/cake_dispenser_control/test -p "$pattern" -v || break
 done
