@@ -86,7 +86,10 @@ apt-get install -y ros-jazzy-realsense2-camera
 ## Run
 
 Use the Kinova web interface to put the arm in **Home**, verify a green status,
-close the web interface, and keep the E-stop in reach.
+place the dispenser securely between the open gripper fingers, close the web
+interface, and keep the E-stop in reach. The drawing node closes the gripper
+before moving and leaves the position controller holding the dispenser. A grip
+failure ends the command before arm movement or extrusion.
 
 Terminal 1 inside the container:
 
@@ -124,7 +127,26 @@ ros2 run cake_moveit draw_design --source cv --ros-args \
 ```
 
 Enter `1`, `2`, or `3`; enter `n` to finish. The node captures one fresh cake
-detection at startup and uses it throughout the session.
+detection at startup and uses it throughout the session. Before requesting that
+detection, it moves the nozzle tip to `camera_clear_tip_xyz` from the selected
+YAML file. The coordinates are `[x, y, z]` in meters in `base_link`; the default
+is `[0.15, -0.30, 0.30]`. The dispenser keeps the configured upright
+`tip_orientation`. Verify this parking pose in RViz and the elevated dry run. If
+it is still in the image or is not safe for the lab layout, change all three
+coordinates in both hardware YAML files. After each design, the arm returns to
+this same camera-clear pose and waits for the next CLI selection.
+
+`planning_attempts` controls how many times the drawing node asks MoveIt to plan
+each approach, descent, stroke, lift, and return. Both hardware profiles use
+five attempts. A failed attempt does not move the arm or turn on icing; icing is
+enabled only after a complete Cartesian stroke has been planned.
+
+The gripper settings are also in both hardware YAML files. Position `0.0` is
+open and `0.8` is the requested close position. `gripper_max_effort` is the
+controller's effort limit and defaults to `30.0`; reduce it if the dispenser can
+be crushed or increase it only after checking the mount. A successful stall on
+the dispenser counts as a secure grip. The controller continues holding after
+the drawing command exits; release it deliberately from the Kinova interface.
 
 After the elevated run and tool/camera checks succeed, establish the plunger
 start, install the icing, and run at the detected surface:

@@ -22,8 +22,9 @@ from cake_moveit.scripts.cake_coordinates import CakeGeometry
 from cake_moveit.scripts.designs import (
     DESIGNS, DrawingArea, parse_design_choice, strokes,
 )
-from cake_moveit.scripts.pen import PenClient
+from cake_moveit.scripts.gripper import DispenserGripper
 from cake_moveit.scripts.icing import SerialIcing
+from cake_moveit.scripts.pen import PenClient
 from cake_moveit.scripts.tool_transform import (
     dispenser_transform, end_effector_target,
 )
@@ -47,6 +48,16 @@ class DrawDesign(ArmNode):
         self.declare_parameter('nozzle_xyz', [0.00525, 0.0, 0.0])
         self.declare_parameter('tip_orientation', [1.0, 0.0, 0.0, 0.0])
         self.declare_parameter('dry_run_offset_m', 0.0)
+        self.declare_parameter('grip_dispenser', False)
+        self.declare_parameter(
+            'gripper_action',
+            '/gen3_lite_2f_gripper_controller/gripper_cmd')
+        self.declare_parameter('gripper_closed_position', 0.8)
+        self.declare_parameter('gripper_max_effort', 30.0)
+        self.declare_parameter('gripper_timeout_s', 15.0)
+        self.declare_parameter('camera_clear_pose_enabled', False)
+        self.declare_parameter('camera_clear_tip_xyz', [0.15, -0.30, 0.30])
+        self.declare_parameter('planning_attempts', 3)
         self.motor = None
         self.pen = PenClient(self) if self.get_parameter('visualize_pen').value else None
         self._detection = None
@@ -56,6 +67,7 @@ class DrawDesign(ArmNode):
         self.home_tip = None
         self._at_home = False
         self.ee_to_tip = None
+        self.gripper = None
         self.active_goal = None
         self.icing_pub = self.create_publisher(Bool, '/icing/simulated_enabled', 10)
         self.create_timer(0.1, self.publish_icing)
@@ -95,16 +107,56 @@ class DrawDesign(ArmNode):
         self.get_logger().info('Icing requested ' + ('ON' if enabled else 'OFF'))
         return motor_ok and pen_ok
 
-    def capture_area(self, source):
-        """Capture configured or CV cake geometry once for this session."""
+    def load_geometry(self):
+        """Load and validate configured dimensions before any arm motion."""
         values = {
             name: self.get_parameter(name).value for name in vars(CakeGeometry())
         }
-        # ROS parameters cannot represent None; -1 is the declared sentinel.
         if values['nozzle_offset'] < 0:
             values['nozzle_offset'] = None
         self.geometry = CakeGeometry(**values)
-        geometry = self.geometry
+        return self.geometry
+
+    def configure_tool(self):
+        """Load the fixed transform from MoveIt's end effector to the nozzle."""
+        tool_model = self.get_parameter('tool_model').value
+        if tool_model not in ('axial', 'dispenser'):
+            raise ValueError('tool_model must be axial or dispenser')
+        if tool_model == 'dispenser':
+            self.ee_to_tip = dispenser_transform(
+                self.get_parameter('dispenser_xyz').value,
+                self.get_parameter('dispenser_rpy').value,
+                self.get_parameter('nozzle_xyz').value)
+
+    def grip_dispenser(self):
+        """Close the physical gripper before allowing arm or motor operation."""
+        if not self.get_parameter('grip_dispenser').value:
+            return True
+        self.gripper = DispenserGripper(
+            self, self.get_parameter('gripper_action').value)
+        return self.gripper.close(
+            self.get_parameter('gripper_closed_position').value,
+            self.get_parameter('gripper_max_effort').value,
+            self.get_parameter('gripper_timeout_s').value)
+
+    def camera_clear_tip(self):
+        """Return the configured nozzle-tip parking position in base_link."""
+        values = tuple(map(
+            float, self.get_parameter('camera_clear_tip_xyz').value))
+        if len(values) != 3 or not all(math.isfinite(value) for value in values):
+            raise ValueError('camera_clear_tip_xyz must contain three finite meters')
+        return values
+
+    def planning_attempts(self):
+        """Return the configured number of MoveIt planning attempts."""
+        attempts = self.get_parameter('planning_attempts').value
+        if not isinstance(attempts, int) or not 1 <= attempts <= 20:
+            raise ValueError('planning_attempts must be an integer in [1, 20]')
+        return attempts
+
+    def capture_area(self, source):
+        """Capture configured or CV cake geometry once for this session."""
+        geometry = self.geometry or self.load_geometry()
         area = DrawingArea.configured(geometry)
         if source == 'cv':
             started = time.monotonic()
@@ -126,13 +178,35 @@ class DrawDesign(ArmNode):
         if area.top_z <= geometry.tabletop_z:
             raise ValueError('Cake top must be above configured tabletop')
         self.area = area
-        self.home_tip = (area.x, area.y, area.top_z + geometry.clearance)
+        cake_hover = (area.x, area.y, area.top_z + geometry.clearance)
+        self.home_tip = (
+            self.camera_clear_tip()
+            if self.get_parameter('camera_clear_pose_enabled').value
+            else cake_hover)
         return area
 
     def prepare_session(self, source):
         """Capture geometry, prepare the scene, and reach the safe home hover."""
+        geometry = self.load_geometry()
+        self.configure_tool()
+        if not self.grip_dispenser():
+            return False
+        self.moveit2.add_collision_box(
+            id='table', size=(1.0, 1.0, 0.05),
+            position=(0.0, 0.0, geometry.tabletop_z - 0.025),
+            quat_xyzw=(0.0, 0.0, 0.0, 1.0), frame_id='base_link')
+        time.sleep(0.5)
+        parked_for_camera = False
+        if source == 'cv' and self.get_parameter(
+                'camera_clear_pose_enabled').value:
+            parking_tip = self.camera_clear_tip()
+            self.get_logger().info(
+                'Moving to camera-clear pose before requesting cake detection.')
+            if not self.move_tip(
+                    parking_tip, cartesian=False, apply_dry_run=False):
+                raise RuntimeError('Could not reach the camera-clear pose')
+            parked_for_camera = True
         area = self.capture_area(source)
-        geometry = self.geometry
         backend = self.get_parameter('icing_backend').value
         if backend not in ('simulation', 'serial'):
             raise ValueError('icing_backend must be simulation or serial')
@@ -141,43 +215,38 @@ class DrawDesign(ArmNode):
             if not self.motor.set_rate(
                     self.get_parameter('plunger_speed_mm_s').value):
                 raise OSError(f'Could not configure stepper rate: {self.motor.error}')
-        tool_model = self.get_parameter('tool_model').value
-        if tool_model not in ('axial', 'dispenser'):
-            raise ValueError('tool_model must be axial or dispenser')
-        if tool_model == 'dispenser':
-            self.ee_to_tip = dispenser_transform(
-                self.get_parameter('dispenser_xyz').value,
-                self.get_parameter('dispenser_rpy').value,
-                self.get_parameter('nozzle_xyz').value)
         if self.pen is not None and not self.pen.clear():
             return False
-        self.moveit2.add_collision_box(
-            id='table', size=(1.0, 1.0, 0.05),
-            position=(0.0, 0.0, geometry.tabletop_z - 0.025),
-            quat_xyzw=(0.0, 0.0, 0.0, 1.0), frame_id='base_link')
         self.moveit2.add_collision_cylinder(
             id='detected_cake', height=geometry.cake_height,
             radius=area.radius + geometry.inset,
             position=(area.x, area.y, area.top_z - geometry.cake_height/2),
             quat_xyzw=(0.0, 0.0, 0.0, 1.0), frame_id='base_link')
         time.sleep(0.5)
-        self._at_home = self.move_tip(self.home_tip, cartesian=False)
+        self._at_home = parked_for_camera or self.move_home(cartesian=False)
         return self._at_home
 
-    def move_tip(self, tip, cartesian):
+    def move_tip(self, tip, cartesian, apply_dry_run=True):
         """Move the nozzle tip, stopping if serial motor communication failed."""
         if self.motor is not None and self.motor.error:
             self.get_logger().error(f'Icing motor failure: {self.motor.error}')
             return False
-        target, orientation = self.tip_target(tip)
+        target, orientation = self.tip_target(tip, apply_dry_run)
         success = self.move_to_pose(
-            *target, cartesian=cartesian, attempts=1,
+            *target, cartesian=cartesian, attempts=self.planning_attempts(),
             orientation=orientation)
         return success and (self.motor is None or self.motor.error is None)
 
-    def tip_target(self, tip):
+    def move_home(self, cartesian):
+        """Return to either the cake hover or the exact camera-clear pose."""
+        camera_clear = self.get_parameter('camera_clear_pose_enabled').value
+        return self.move_tip(
+            self.home_tip, cartesian, apply_dry_run=not camera_clear)
+
+    def tip_target(self, tip, apply_dry_run=True):
         """Convert a desired nozzle position into MoveIt's end-effector pose."""
-        offset = float(self.get_parameter('dry_run_offset_m').value)
+        offset = (float(self.get_parameter('dry_run_offset_m').value)
+                  if apply_dry_run else 0.0)
         if not math.isfinite(offset) or not 0 <= offset <= 0.30:
             raise ValueError('dry_run_offset_m must be between 0 and 0.30 m')
         tip_position = (tip[0], tip[1], tip[2] + offset)
@@ -236,12 +305,21 @@ class DrawDesign(ArmNode):
             (pose.orientation.x, pose.orientation.y,
              pose.orientation.z, pose.orientation.w) = orientation
             request.waypoints.append(pose)
-        response = self.wait_future(
-            self.cartesian_client.call_async(request), 30.0)
-        if response.error_code.val != 1 or response.fraction < 0.999999:
+        response = None
+        attempts = self.planning_attempts()
+        for attempt in range(1, attempts + 1):
+            candidate = self.wait_future(
+                self.cartesian_client.call_async(request), 30.0)
+            if (candidate.error_code.val == 1
+                    and candidate.fraction >= 0.999999):
+                response = candidate
+                break
+            self.get_logger().warning(
+                f'Stroke planning attempt {attempt} of {attempts} failed: '
+                f'{candidate.fraction:.1%}, code {candidate.error_code.val}')
+        if response is None:
             self.get_logger().error(
-                f'Stroke planning failed: {response.fraction:.1%}, '
-                f'code {response.error_code.val}')
+                f'Stroke planning failed after {attempts} attempts')
             return False
         goal = ExecuteTrajectory.Goal()
         goal.trajectory = response.solution
@@ -304,7 +382,7 @@ class DrawDesign(ArmNode):
                 return False
             if not self.move_tip((last[0], last[1], hover_z), True):
                 return False
-        self._at_home = self.move_tip(self.home_tip, cartesian=True)
+        self._at_home = self.move_home(cartesian=True)
         return self._at_home
 
     def return_home(self):
@@ -312,7 +390,7 @@ class DrawDesign(ArmNode):
         icing_off = self.set_icing(False)
         if self._at_home or self.home_tip is None or self.geometry is None:
             return icing_off
-        self._at_home = self.move_tip(self.home_tip, cartesian=True)
+        self._at_home = self.move_home(cartesian=True)
         return icing_off and self._at_home
 
 
@@ -363,7 +441,7 @@ def main():
                 success = interactive_session(node)
             else:
                 success = node.draw(parse_design_choice(args.design))
-    except (ValueError, TypeError, OSError) as exc:
+    except (ValueError, TypeError, OSError, RuntimeError) as exc:
         node.get_logger().error(str(exc))
     except KeyboardInterrupt:
         pass

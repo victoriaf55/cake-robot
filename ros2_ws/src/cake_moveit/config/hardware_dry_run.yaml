@@ -8,6 +8,14 @@ draw_design:
     nozzle_xyz: [0.00525, 0.0, 0.0]
     tip_orientation: [1.0, 0.0, 0.0, 0.0]
     dry_run_offset_m: 0.10
+    grip_dispenser: true
+    gripper_action: /gen3_lite_2f_gripper_controller/gripper_cmd
+    gripper_closed_position: 0.8
+    gripper_max_effort: 30.0
+    gripper_timeout_s: 15.0
+    camera_clear_pose_enabled: true
+    camera_clear_tip_xyz: [0.15, -0.30, 0.30]
+    planning_attempts: 5
     velocity_scaling: 0.03
     acceleration_scaling: 0.03
     cartesian_max_step: 0.002
