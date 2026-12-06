@@ -30,7 +30,7 @@ from std_msgs.msg import String
 from project_cameras.camera import Camera
 
 
-def background_sample_patches(image, center_fraction=0.25,
+def background_sample_patches(image, center_fraction=0.2,
                               patch_fraction=0.04):
     """Return four image regions centered 25% in from the image edges.
 
@@ -141,7 +141,7 @@ def find_cake(image, threshold=30.0, min_area_fraction=0.01,
             "width_px": float(width),
             "height_px": float(height),
         }
-    elif circularity >= 0.82:
+    elif circularity >= 0.75:
         shape = "circle"
         (center_x, center_y), radius = cv2.minEnclosingCircle(contour)
         fitted_contour = cv2.ellipse2Poly(
