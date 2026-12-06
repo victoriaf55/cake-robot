@@ -86,10 +86,12 @@ apt-get install -y ros-jazzy-realsense2-camera
 ## Run
 
 Use the Kinova web interface to put the arm in **Home**, verify a green status,
-place the dispenser securely between the open gripper fingers, close the web
-interface, and keep the E-stop in reach. The drawing node closes the gripper
-before moving and leaves the position controller holding the dispenser. A grip
-failure ends the command before arm movement or extrusion.
+make sure the gripper is open, close the web interface, and keep the E-stop in
+reach. Do not insert the dispenser yet. The drawing node first moves to its
+configured retract pose without commanding the gripper. It then prints a prompt;
+place the dispenser between the fingers and type `ready`. Only then does it close
+the gripper. It leaves the position controller holding the dispenser. A grip
+failure ends the command before cake motion or extrusion.
 
 Terminal 1 inside the container:
 
@@ -128,13 +130,22 @@ ros2 run cake_moveit draw_design --source cv --ros-args \
 
 Enter `1`, `2`, or `3`; enter `n` to finish. The node captures one fresh cake
 detection at startup and uses it throughout the session. Before requesting that
-detection, it moves the nozzle tip to `camera_clear_tip_xyz` from the selected
-YAML file. The coordinates are `[x, y, z]` in meters in `base_link`; the default
-is `[0.15, -0.30, 0.30]`. The dispenser keeps the configured upright
-`tip_orientation`. Verify this parking pose in RViz and the elevated dry run. If
-it is still in the image or is not safe for the lab layout, change all three
-coordinates in both hardware YAML files. After each design, the arm returns to
-this same camera-clear pose and waits for the next CLI selection.
+detection, it uses a free-space joint plan to
+`camera_clear_joint_positions`. The six values are joint 1 through joint 6 in
+radians. The default is the course Gen3 Lite retract pose
+`[-0.0527, 0.3669, 2.59, -1.5359, -0.6988, -1.5189]`; joint 3 is 2.59 rad
+(148.4 degrees). Verify it in RViz and the elevated dry run. After each design,
+the arm returns to this same retract pose and waits for the next CLI selection.
+The retract-to-design transfer also uses a free-space plan; Cartesian motion is
+reserved for the vertical descent, drawing stroke, and lift.
+
+The vector above came from the course Gen3 Lite code. Kinova's public ROS model
+defines joint limits but does not define the web interface's saved Retract pose.
+To make this repository exactly match a particular lab arm, command **Retract**
+from that arm's web interface, record `joint_1` through `joint_6` from
+`/joint_states`, in that order, and replace `camera_clear_joint_positions` in
+both hardware YAML files. The YAML values are radians; `/joint_states` also uses
+radians.
 
 `planning_attempts` controls how many times the drawing node asks MoveIt to plan
 each approach, descent, stroke, lift, and return. Both hardware profiles use

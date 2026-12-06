@@ -55,8 +55,10 @@ class DrawDesign(ArmNode):
         self.declare_parameter('gripper_closed_position', 0.8)
         self.declare_parameter('gripper_max_effort', 30.0)
         self.declare_parameter('gripper_timeout_s', 15.0)
+        self.declare_parameter('confirm_gripper_ready', False)
         self.declare_parameter('camera_clear_pose_enabled', False)
-        self.declare_parameter('camera_clear_tip_xyz', [0.15, -0.30, 0.30])
+        self.declare_parameter('camera_clear_joint_positions', [
+            -0.0527, 0.3669, 2.59, -1.5359, -0.6988, -1.5189])
         self.declare_parameter('planning_attempts', 3)
         self.motor = None
         self.pen = PenClient(self) if self.get_parameter('visualize_pen').value else None
@@ -129,7 +131,7 @@ class DrawDesign(ArmNode):
                 self.get_parameter('nozzle_xyz').value)
 
     def grip_dispenser(self):
-        """Close the physical gripper before allowing arm or motor operation."""
+        """Close the physical gripper before cake motion or motor operation."""
         if not self.get_parameter('grip_dispenser').value:
             return True
         self.gripper = DispenserGripper(
@@ -139,13 +141,40 @@ class DrawDesign(ArmNode):
             self.get_parameter('gripper_max_effort').value,
             self.get_parameter('gripper_timeout_s').value)
 
-    def camera_clear_tip(self):
-        """Return the configured nozzle-tip parking position in base_link."""
-        values = tuple(map(
-            float, self.get_parameter('camera_clear_tip_xyz').value))
-        if len(values) != 3 or not all(math.isfinite(value) for value in values):
-            raise ValueError('camera_clear_tip_xyz must contain three finite meters')
+    def wait_for_gripper_ready(self):
+        """Require an explicit terminal confirmation before closing the gripper."""
+        if (not self.get_parameter('grip_dispenser').value
+                or not self.get_parameter('confirm_gripper_ready').value):
+            return True
+        prompt = (
+            'Retract reached. Place the dispenser between the open fingers, '
+            'then type ready to close the gripper (or n to stop): ')
+        while rclpy.ok():
+            try:
+                answer = input(prompt).strip().lower()
+            except EOFError as exc:
+                raise RuntimeError(
+                    'Input closed before gripper confirmation') from exc
+            if answer == 'ready':
+                return True
+            if answer in ('n', 'q', 'quit', 'exit'):
+                raise RuntimeError('Stopped before closing the gripper')
+            self.get_logger().warning("Type 'ready' to close or 'n' to stop.")
+        return False
+
+    def camera_clear_joints(self):
+        """Return the configured retract pose in joint_1 through joint_6 order."""
+        values = tuple(map(float, self.get_parameter(
+            'camera_clear_joint_positions').value))
+        if len(values) != 6 or not all(math.isfinite(value) for value in values):
+            raise ValueError(
+                'camera_clear_joint_positions must contain six finite radians')
         return values
+
+    def move_camera_clear(self):
+        """Reach the camera-clear retract pose using a free-space joint plan."""
+        return self.move_to_joints(
+            list(self.camera_clear_joints()), attempts=self.planning_attempts())
 
     def planning_attempts(self):
         """Return the configured number of MoveIt planning attempts."""
@@ -178,34 +207,27 @@ class DrawDesign(ArmNode):
         if area.top_z <= geometry.tabletop_z:
             raise ValueError('Cake top must be above configured tabletop')
         self.area = area
-        cake_hover = (area.x, area.y, area.top_z + geometry.clearance)
-        self.home_tip = (
-            self.camera_clear_tip()
-            if self.get_parameter('camera_clear_pose_enabled').value
-            else cake_hover)
+        self.home_tip = (area.x, area.y, area.top_z + geometry.clearance)
         return area
 
     def prepare_session(self, source):
         """Capture geometry, prepare the scene, and reach the safe home hover."""
         geometry = self.load_geometry()
         self.configure_tool()
-        if not self.grip_dispenser():
-            return False
         self.moveit2.add_collision_box(
             id='table', size=(1.0, 1.0, 0.05),
             position=(0.0, 0.0, geometry.tabletop_z - 0.025),
             quat_xyzw=(0.0, 0.0, 0.0, 1.0), frame_id='base_link')
         time.sleep(0.5)
         parked_for_camera = False
-        if source == 'cv' and self.get_parameter(
-                'camera_clear_pose_enabled').value:
-            parking_tip = self.camera_clear_tip()
+        if self.get_parameter('camera_clear_pose_enabled').value:
             self.get_logger().info(
-                'Moving to camera-clear pose before requesting cake detection.')
-            if not self.move_tip(
-                    parking_tip, cartesian=False, apply_dry_run=False):
+                'Moving to joint-space retract before gripper confirmation.')
+            if not self.move_camera_clear():
                 raise RuntimeError('Could not reach the camera-clear pose')
             parked_for_camera = True
+        if not self.wait_for_gripper_ready() or not self.grip_dispenser():
+            return False
         area = self.capture_area(source)
         backend = self.get_parameter('icing_backend').value
         if backend not in ('simulation', 'serial'):
@@ -238,10 +260,10 @@ class DrawDesign(ArmNode):
         return success and (self.motor is None or self.motor.error is None)
 
     def move_home(self, cartesian):
-        """Return to either the cake hover or the exact camera-clear pose."""
-        camera_clear = self.get_parameter('camera_clear_pose_enabled').value
-        return self.move_tip(
-            self.home_tip, cartesian, apply_dry_run=not camera_clear)
+        """Return to the joint retract, or the cake hover when it is disabled."""
+        if self.get_parameter('camera_clear_pose_enabled').value:
+            return self.move_camera_clear()
+        return self.move_tip(self.home_tip, cartesian)
 
     def tip_target(self, tip, apply_dry_run=True):
         """Convert a desired nozzle position into MoveIt's end-effector pose."""
@@ -374,7 +396,9 @@ class DrawDesign(ArmNode):
         hover_z = self.area.top_z + self.geometry.clearance
         for path in paths:
             first, last = path[0], path[-1]
-            if not self.move_tip((first[0], first[1], hover_z), True):
+            # Transfers occur with icing off and use free-space planning. Only
+            # the descent, drawing stroke, and lift require Cartesian motion.
+            if not self.move_tip((first[0], first[1], hover_z), False):
                 return False
             if not self.move_tip(first, True):
                 return False
@@ -382,7 +406,7 @@ class DrawDesign(ArmNode):
                 return False
             if not self.move_tip((last[0], last[1], hover_z), True):
                 return False
-        self._at_home = self.move_home(cartesian=True)
+        self._at_home = self.move_home(cartesian=False)
         return self._at_home
 
     def return_home(self):
@@ -390,7 +414,7 @@ class DrawDesign(ArmNode):
         icing_off = self.set_icing(False)
         if self._at_home or self.home_tip is None or self.geometry is None:
             return icing_off
-        self._at_home = self.move_home(cartesian=True)
+        self._at_home = self.move_home(cartesian=False)
         return icing_off and self._at_home
 
 

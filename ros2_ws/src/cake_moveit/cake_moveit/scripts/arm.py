@@ -87,8 +87,12 @@ class ArmNode(Node):
 
     def move_to_joints(self, joint_positions: list[float], attempts: int = 3) -> bool:
         """Plan and execute a joint-space motion at the safe speed limit."""
-        self.moveit2.max_velocity = SPEED
-        self.moveit2.max_acceleration = SPEED
+        speed = float(self.get_parameter('velocity_scaling').value)
+        acceleration = float(self.get_parameter('acceleration_scaling').value)
+        if not 0 < speed <= 1 or not 0 < acceleration <= 1:
+            raise ValueError('Motion scaling must be in (0,1]')
+        self.moveit2.max_velocity = speed
+        self.moveit2.max_acceleration = acceleration
         try:
             for attempt in range(1, attempts + 1):
                 trajectory = self.moveit2.plan(joint_positions=joint_positions)
