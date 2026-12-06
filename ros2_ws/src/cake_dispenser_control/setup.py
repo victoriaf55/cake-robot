@@ -25,6 +25,7 @@ setup(
     entry_points={
         'console_scripts': [
             'motor = cake_dispenser_control.motor:main',
+            'scene = cake_dispenser_control.scene:main',
             'flow = cake_dispenser_control.flow:main',
             'frosting = cake_dispenser_control.frosting:main',
             'demo_nozzle = cake_dispenser_control.demo_nozzle:main',

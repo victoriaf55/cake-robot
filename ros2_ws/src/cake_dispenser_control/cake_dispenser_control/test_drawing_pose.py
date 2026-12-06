@@ -1,5 +1,6 @@
 """Small simulated arm-motion test targeting the actual nozzle frame."""
 
+import math
 import threading
 import time
 
@@ -17,6 +18,11 @@ def main():
     rclpy.init()
     node = Node("dispenser_drawing_pose_test")
     node.declare_parameter("execute", False)
+    node.declare_parameter("cartesian", False)
+    node.declare_parameter("target_x", 0.30)
+    node.declare_parameter("target_y", 0.0)
+    node.declare_parameter("target_z", 0.40)
+    node.declare_parameter("nozzle_yaw_deg", 0.0)
 
     moveit = MoveIt2(
         node=node,
@@ -55,12 +61,15 @@ def main():
             raise RuntimeError("Nozzle TF or MoveIt state was not ready")
 
         pose = Pose()
-        pose.position.x = 0.30
-        pose.position.y = 0.0
-        pose.position.z = 0.40
+        pose.position.x = float(node.get_parameter("target_x").value)
+        pose.position.y = float(node.get_parameter("target_y").value)
+        pose.position.z = float(node.get_parameter("target_z").value)
         # Nozzle local +Z points downward in base_link.
-        pose.orientation.x = 1.0
-        pose.orientation.y = 0.0
+        yaw = math.radians(
+            float(node.get_parameter("nozzle_yaw_deg").value)
+        )
+        pose.orientation.x = math.cos(yaw / 2)
+        pose.orientation.y = math.sin(yaw / 2)
         pose.orientation.z = 0.0
         pose.orientation.w = 0.0
 
@@ -75,13 +84,17 @@ def main():
 
         trajectory = moveit.plan(
             pose=pose,
-            cartesian=False,
+            cartesian=bool(node.get_parameter("cartesian").value),
+            max_step=0.001,
+            cartesian_fraction_threshold=1.0,
         )
 
         if trajectory is None:
             raise RuntimeError("Pose-goal path could not be planned")
 
-        node.get_logger().info("Pose-goal plan found; intermediate motion may curve")
+        node.get_logger().info("Full Cartesian path planned"
+            if node.get_parameter("cartesian").value
+            else "Pose-goal plan found; intermediate motion may curve")
 
         if node.get_parameter("execute").value:
             moveit.execute(trajectory)

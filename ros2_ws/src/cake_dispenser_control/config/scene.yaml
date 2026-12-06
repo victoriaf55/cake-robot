@@ -1,0 +1,15 @@
+cake_scene:
+  ros__parameters:
+    reference_frame: base_link
+    center_x: 0.6
+    center_y: 0.0
+    cake_diameter_m: 0.3048
+    cake_height_m: 0.02
+    tabletop_z: -0.0001
+    table_size_m:
+    - 1.6
+    - 1.0
+    - 0.05
+    gazebo_base_height_m: 0.3
+    table_center_x: 0.0
+    table_center_y: 0.0

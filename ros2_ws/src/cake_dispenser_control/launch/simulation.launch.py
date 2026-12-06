@@ -53,4 +53,14 @@ def generate_launch_description():
             parameters=[settings, {"use_sim_time": True}],
             output="screen",
         ),
+
+        Node(
+            package="cake_dispenser_control",
+            executable="scene",
+            parameters=[
+                PathJoinSubstitution([share, "config", "scene.yaml"]),
+                {"use_sim_time": True},
+            ],
+            output="screen",
+        ),
     ])

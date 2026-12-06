@@ -1,24 +1,12 @@
 dispenser_motor:
   ros__parameters:
-    # Provisional: verify against the purchased screw.
     screw_lead_m_per_rev: 0.008
-
-    # Motor revolutions per screw revolution.
     motor_to_screw_ratio: 1.0
-
-    # Positive plate travel means compression toward the nozzle.
     stroke_m: 0.057
     initial_position_m: 0.0
-
-    # Provisional speed cap: corresponds to 5 mm/s plate speed.
     max_motor_rpm: 37.5
     update_rate_hz: 50.0
-
     joint_name: dispenser_plate_joint
-
-# 100 mm3 per mm of plate travel = 0.1 mL/mm.
-# This is an illustrative, UNCALIBRATED gain, not the barrel's measured area.
-# At 30 RPM: 4 mm/s plate speed -> 0.4 mL/s estimated flow.
 dispenser_flow:
   ros__parameters:
     effective_area_m2: 0.0001
@@ -26,7 +14,6 @@ dispenser_flow:
     max_plate_speed_m_s: 0.005
     state_timeout_s: 0.5
     joint_name: dispenser_plate_joint
-
 frosting:
   ros__parameters:
     reference_frame: world
@@ -35,8 +22,8 @@ frosting:
     profile_samples: 24
     star_points: 6
     star_inner_ratio: 0.6
-    min_segment_m: 0.00005
+    min_segment_m: 5.0e-05
     max_segment_m: 0.03
     input_timeout_s: 0.5
-    max_markers: 1000
+    max_markers: 3000
     sample_rate_hz: 20.0

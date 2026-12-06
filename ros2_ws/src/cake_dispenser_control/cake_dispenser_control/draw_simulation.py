@@ -33,7 +33,7 @@ def main():
     node.declare_parameter("design", "circle")
     node.declare_parameter("center_x", 0.31)
     node.declare_parameter("center_y", 0.0)
-    node.declare_parameter("cake_top_z", 0.398)
+    node.declare_parameter("cake_top_z", 0.0199)
     node.declare_parameter("drawing_radius_m", 0.010)
     node.declare_parameter("nozzle_gap_m", 0.002)
     node.declare_parameter("clearance_m", 0.020)
