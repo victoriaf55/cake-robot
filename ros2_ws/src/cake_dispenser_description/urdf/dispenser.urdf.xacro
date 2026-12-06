@@ -1,0 +1,59 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <xacro:macro name="cake_dispenser"
+               params="parent xyz rpy nozzle_xyz">
+
+    <joint name="dispenser_mount_joint" type="fixed">
+      <parent link="${parent}"/>
+      <child link="dispenser_shell_link"/>
+      <origin xyz="${xyz}" rpy="${rpy}"/>
+    </joint>
+
+    <link name="dispenser_shell_link">
+      <visual>
+        <geometry>
+          <mesh
+            filename="package://cake_dispenser_description/meshes/dispenser_fixed.stl"
+            scale="0.001 0.001 0.001"/>
+        </geometry>
+        <material name="dispenser_gray">
+          <color rgba="0.65 0.65 0.70 1"/>
+        </material>
+      </visual>
+    </link>
+
+    <!-- Mesh retains its assembled CAD coordinates.
+         Zero is retracted; positive displacement compresses toward CAD -Z. -->
+    <joint name="dispenser_plate_joint" type="prismatic">
+      <parent link="dispenser_shell_link"/>
+      <child link="dispenser_plate_link"/>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <axis xyz="0 0 -1"/>
+      <!-- Provisional stroke, effort and speed limits. -->
+      <limit lower="0" upper="0.057" effort="100" velocity="0.005"/>
+    </joint>
+
+    <link name="dispenser_plate_link">
+      <visual>
+        <geometry>
+          <mesh
+            filename="package://cake_dispenser_description/meshes/compression_plate.stl"
+            scale="0.001 0.001 0.001"/>
+        </geometry>
+        <material name="plate_orange">
+          <color rgba="0.95 0.45 0.10 1"/>
+        </material>
+      </visual>
+    </link>
+
+    <joint name="dispenser_nozzle_joint" type="fixed">
+      <parent link="dispenser_shell_link"/>
+      <child link="dispenser_nozzle_tip"/>
+      <origin xyz="${nozzle_xyz}" rpy="3.14159265359 0 0"/>
+    </joint>
+
+    <link name="dispenser_nozzle_tip"/>
+
+  </xacro:macro>
+</robot>
