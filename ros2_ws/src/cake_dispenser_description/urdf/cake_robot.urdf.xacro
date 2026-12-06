@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<robot name="cake_robot" xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <!-- Placeholder mounting pose, in meters and radians. -->
+  <xacro:arg name="nozzle_xyz" default="0.00525 0 0"/>
+  <xacro:arg name="dispenser_xyz" default="0.080 0 0.130"/>
+  <xacro:arg name="dispenser_rpy" default="0 -1.57079632679 0"/>
+
+  <xacro:include filename="$(find kortex_description)/robots/gen3_lite_gen3_lite_2f.xacro"/>
+  <xacro:include filename="$(find cake_dispenser_description)/urdf/dispenser.urdf.xacro"/>
+
+  <xacro:cake_dispenser
+    parent="end_effector_link"
+    xyz="$(arg dispenser_xyz)"
+    rpy="$(arg dispenser_rpy)"
+    nozzle_xyz="$(arg nozzle_xyz)"/>
+
+</robot>

@@ -1,0 +1,82 @@
+"""Prepare the generated simulation URDF without changing Kinova source files."""
+
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+
+def prepare_model(xml):
+    robot = ET.fromstring(xml)
+
+    systems = [
+        c for c in robot.findall("ros2_control")
+        if c.findtext("hardware/plugin") == "gz_ros2_control/GazeboSimSystem"
+    ]
+    if len(systems) != 1:
+        raise ValueError("Expected exactly one main GazeboSimSystem")
+
+    main = systems[0]
+
+    for control in list(robot.findall("ros2_control")):
+        if (control.get("name") == "GripperHardwareInterface"
+                and control.findtext("hardware/plugin")
+                == "gz_ros2_control/GzSimSystem"):
+            robot.remove(control)
+
+    # Export state interfaces for the gripper's existing URDF mimic joints.
+    existing = {j.get("name") for j in main.findall("joint")}
+    for joint in robot.findall("joint"):
+        if joint.find("mimic") is not None and joint.get("name") not in existing:
+            entry = ET.SubElement(main, "joint", name=joint.get("name"))
+            ET.SubElement(entry, "state_interface", name="position")
+            ET.SubElement(entry, "state_interface", name="velocity")
+
+    # Start the simulated gripper at our saved visual gripping position.
+    finger = main.find("./joint[@name='right_finger_bottom_joint']")
+    if finger is not None:
+        interface = finger.find("./state_interface[@name='position']")
+        if interface is not None:
+            initial = interface.find("./param[@name='initial_value']")
+            if initial is None:
+                initial = ET.SubElement(interface, "param", name="initial_value")
+            initial.text = "0.529958"
+
+    if main.find("./joint[@name='dispenser_plate_joint']") is None:
+        plate = ET.SubElement(main, "joint", name="dispenser_plate_joint")
+        command = ET.SubElement(plate, "command_interface", name="position")
+        ET.SubElement(command, "param", name="min").text = "0.0"
+        ET.SubElement(command, "param", name="max").text = "0.057"
+        position = ET.SubElement(plate, "state_interface", name="position")
+        ET.SubElement(position, "param", name="initial_value").text = "0.0"
+        ET.SubElement(plate, "state_interface", name="velocity")
+
+
+    # Placeholder inertias for Gazebo; replace with measured CAD mass properties.
+    placeholders = [
+        ("dispenser_shell_link", "0.5", "-0.01375 0 0.1126",
+         "0.003", "0.003", "0.001"),
+        ("dispenser_plate_link", "0.05", "0.00525 0 0.099",
+         "0.00002", "0.00002", "0.00002"),
+    ]
+    for name, mass, center, ixx, iyy, izz in placeholders:
+        link = robot.find(f"./link[@name='{name}']")
+        if link is None:
+            raise ValueError(f"Missing dispenser link: {name}")
+        if link.find("inertial") is None:
+            inertial = ET.SubElement(link, "inertial")
+            ET.SubElement(inertial, "origin", xyz=center, rpy="0 0 0")
+            ET.SubElement(inertial, "mass", value=mass)
+            ET.SubElement(
+                inertial, "inertia",
+                ixx=ixx, iyy=iyy, izz=izz,
+                ixy="0", ixz="0", iyz="0",
+            )
+
+    ET.indent(robot)
+    return ET.tostring(robot, encoding="unicode")
+
+
+if __name__ == "__main__":
+    source, destination = map(Path, sys.argv[1:3])
+    destination.write_text(prepare_model(source.read_text()))
+    print(f"Prepared simulation model: {destination}")
