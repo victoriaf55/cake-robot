@@ -1,5 +1,6 @@
 """Prepare the generated simulation URDF without changing Kinova source files."""
 
+import copy
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -32,6 +33,24 @@ def prepare_model(xml):
     for control in list(robot.findall("ros2_control")):
         if (control.get("name") == "GripperHardwareInterface"
                 and control.findtext("hardware/plugin") in gazebo_plugins):
+            # Preserve actuated joints before removing the extra system.
+            # Mimic joints receive state interfaces in the next loop.
+            for joint in control.findall("joint"):
+                name = joint.get("name")
+                description = robot.find(f"./joint[@name='{name}']")
+                if description is not None and description.find("mimic") is not None:
+                    continue
+                target = main.find(f"./joint[@name='{name}']")
+                if target is None:
+                    main.append(copy.deepcopy(joint))
+                else:
+                    for interface in joint:
+                        if interface.tag not in ("command_interface", "state_interface"):
+                            continue
+                        present = target.find(
+                            f"./{interface.tag}[@name='{interface.get('name')}']")
+                        if present is None:
+                            target.append(copy.deepcopy(interface))
             robot.remove(control)
 
     # Export state interfaces for the gripper's existing URDF mimic joints.
