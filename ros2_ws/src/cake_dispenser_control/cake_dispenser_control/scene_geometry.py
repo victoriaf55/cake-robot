@@ -9,6 +9,8 @@ SCENE_DEFAULTS = {
     'reference_frame': 'base_link',
     'center_x': 0.60,
     'center_y': 0.0,
+    'camera_x': 0.60,
+    'camera_y': 0.0,
     'cake_diameter_m': 0.3048,
     'cake_height_m': 0.020,
     'tabletop_z': -0.0001,
@@ -17,6 +19,8 @@ SCENE_DEFAULTS = {
     'table_center_y': 0.0,
     'gazebo_base_height_m': 0.30,
     'gazebo_world': 'empty',
+    'show_camera': False,
+    'camera_z': 0.80,
 }
 MODEL_NAME = 'cake_demo_scene'
 
@@ -60,6 +64,20 @@ def scene_objects(parameters):
     ]
 
 
+def camera_visuals(parameters):
+    """Visual-only body and downward lens, aligned with the overhead camera TF."""
+    p = dict(SCENE_DEFAULTS, **parameters)
+    x, y, z = (float(p[key]) for key in ('camera_x', 'camera_y', 'camera_z'))
+    if not all(math.isfinite(v) for v in (x, y, z)):
+        raise ValueError('Camera visual position must be finite')
+    return [
+        SceneObject('synthetic_camera_body', 'box', (0.06, 0.10, 0.04),
+                    (x, y, z + 0.035), (0.12, 0.15, 0.20)),
+        SceneObject('synthetic_camera_lens', 'cylinder', (0.020, 0.015),
+                    (x, y, z + 0.005), (0.10, 0.45, 0.95)),
+    ]
+
+
 def scene_sdf(parameters):
     """Visual mirror only: MoveIt retains collision checking authority.
 
@@ -72,6 +90,8 @@ def scene_sdf(parameters):
     if not re.fullmatch(r'[A-Za-z0-9_-]+', p['gazebo_world']):
         raise ValueError('Invalid Gazebo world name')
     objects = scene_objects(p)
+    if p['show_camera']:
+        objects += camera_visuals(p)
     sdf = ET.Element('sdf', version='1.8')
     model = ET.SubElement(sdf, 'model', name=MODEL_NAME)
     ET.SubElement(model, 'static').text = 'true'

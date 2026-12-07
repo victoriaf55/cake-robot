@@ -4,7 +4,7 @@ import numpy as np
 
 
 def render_overhead_rgbd(width, height, fx, fy, cake_radius, camera_z,
-                         cake_top_z, tabletop_z, cx=None, cy=None):
+                         cake_top_z, tabletop_z, cx=None, cy=None, cake_center_px=None):
     """Return RGB and millimetre-depth arrays for a centered round cake."""
     values = (width, height, fx, fy, cake_radius, camera_z,
               cake_top_z, tabletop_z)
@@ -19,7 +19,10 @@ def render_overhead_rgbd(width, height, fx, fy, cake_radius, camera_z,
     radius_x = fx * cake_radius / cake_depth
     radius_y = fy * cake_radius / cake_depth
     yy, xx = np.ogrid[:height, :width]
-    mask = ((xx - cx) / radius_x) ** 2 + ((yy - cy) / radius_y) ** 2 <= 1
+    cake_u, cake_v = (cx, cy) if cake_center_px is None else cake_center_px
+    if not np.isfinite([cake_u, cake_v]).all():
+        raise ValueError("Cake image center must be finite")
+    mask = ((xx - cake_u) / radius_x) ** 2 + ((yy - cake_v) / radius_y) ** 2 <= 1
     rgb = np.empty((height, width, 3), dtype=np.uint8)
     rgb[:] = (210, 210, 210)
     rgb[mask] = (155, 82, 38)

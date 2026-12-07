@@ -1,0 +1,29 @@
+# Main team drawing program, using the combined simulation and a 4 cm test circle.
+draw_design:
+  ros__parameters:
+    use_sim_time: true
+    icing_backend: dispenser
+    tool_model: dispenser
+    dispenser_xyz: [0.080, 0.0, 0.130]
+    dispenser_rpy: [0.0, -1.57079632679, 0.0]
+    nozzle_xyz: [0.00525, 0.0, 0.0]
+    tip_orientation: [1.0, 0.0, 0.0, 0.0]
+    manage_scene: false
+    grip_dispenser: false
+    camera_clear_pose_enabled: false
+    visualize_pen: false
+    center_x: 0.60
+    center_y: 0.0
+    tabletop_z: -0.0001
+    cake_height: 0.020
+    diameter: 0.060
+    inset: 0.010
+    nozzle_gap: 0.002
+    clearance: 0.050
+    segments: 64
+    bead_diameter_m: 0.0025
+    planning_attempts: 3
+    velocity_scaling: 0.03
+    acceleration_scaling: 0.03
+    cartesian_max_step: 0.002
+    detection_timeout: 10.0

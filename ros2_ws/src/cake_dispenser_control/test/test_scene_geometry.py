@@ -35,12 +35,14 @@ class SceneGeometryTests(unittest.TestCase):
         offset = list(map(float, model.findtext('pose').split()))
         self.assertAlmostEqual(offset[2], .3)
         for obj in objects:
-            link = model.find(f"link[@name='{obj.name}']")
-            pos = list(map(float, link.findtext('pose').split()))
+            self.assertEqual(len(model.findall("link")), 1)
+            link = model.find("link[@name='scene_visuals']")
+            visual_item = link.find(f"visual[@name='{obj.name}_visual']")
+            pos = list(map(float, visual_item.findtext('pose').split()))
             for expected, actual in zip(obj.position, pos[:3]):
                 self.assertAlmostEqual(expected, actual)
             self.assertIsNone(link.find('collision'))
-            visual = link.find('visual/geometry')
+            visual = visual_item.find('geometry')
             if obj.kind == 'box':
                 actual = list(map(float, visual.findtext('box/size').split()))
                 self.assertEqual(tuple(actual), obj.dimensions)

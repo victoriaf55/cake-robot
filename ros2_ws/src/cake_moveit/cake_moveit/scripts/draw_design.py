@@ -10,6 +10,9 @@ import time
 import rclpy
 from geometry_msgs.msg import Pose
 from moveit_msgs.action import ExecuteTrajectory
+from moveit_msgs.msg import AttachedCollisionObject
+from moveit_msgs.srv import ApplyPlanningScene
+from shape_msgs.msg import SolidPrimitive
 from moveit_msgs.srv import GetCartesianPath
 from rclpy.action import ActionClient
 from rclpy.executors import MultiThreadedExecutor
@@ -26,7 +29,7 @@ from cake_moveit.scripts.gripper import DispenserGripper
 from cake_moveit.scripts.icing import SerialIcing
 from cake_moveit.scripts.pen import PenClient
 from cake_moveit.scripts.tool_transform import (
-    dispenser_transform, end_effector_target,
+    compose, dispenser_transform, end_effector_target, quaternion_from_rpy,
 )
 
 
@@ -41,6 +44,8 @@ class DrawDesign(ArmNode):
         self.declare_parameter('detection_timeout', 10.0)
         self.declare_parameter('icing_backend', 'simulation')
         self.declare_parameter('serial_port', '')
+        self.declare_parameter('bead_diameter_m', 0.0025)
+        self.declare_parameter('manage_scene', True)
         self.declare_parameter('plunger_speed_mm_s', 0.25)
         self.declare_parameter('tool_model', 'axial')
         self.declare_parameter('dispenser_xyz', [0.080, 0.0, 0.130])
@@ -71,6 +76,9 @@ class DrawDesign(ArmNode):
         self.ee_to_tip = None
         self.gripper = None
         self.active_goal = None
+        self.active_result = None
+        self.pending_goal = None
+        self.motion_in_progress = False
         self.icing_pub = self.create_publisher(Bool, '/icing/simulated_enabled', 10)
         self.create_timer(0.1, self.publish_icing)
         self.create_subscription(String, '/cake_detection/result', self.on_detection, 10)
@@ -109,8 +117,17 @@ class DrawDesign(ArmNode):
         self.get_logger().info('Icing requested ' + ('ON' if enabled else 'OFF'))
         return motor_ok and pen_ok
 
-    def load_geometry(self):
-        """Load and validate configured dimensions before any arm motion."""
+    def load_geometry(self, source='configured'):
+        """Validate configured cake dimensions only in configured mode."""
+        if source not in ('configured', 'cv'):
+            raise ValueError('source must be configured or cv')
+        if source == 'cv':
+            # Validate the calibrated support plane, not placeholder cake sizes.
+            tabletop_z = float(self.get_parameter('tabletop_z').value)
+            if not math.isfinite(tabletop_z):
+                raise ValueError('tabletop_z must be finite')
+            self.geometry = None
+            return None
         values = {
             name: self.get_parameter(name).value for name in vars(CakeGeometry())
         }
@@ -173,8 +190,11 @@ class DrawDesign(ArmNode):
 
     def move_camera_clear(self):
         """Reach the camera-clear retract pose using a free-space joint plan."""
-        return self.move_to_joints(
+        self.motion_in_progress = True
+        success = self.move_to_joints(
             list(self.camera_clear_joints()), attempts=self.planning_attempts())
+        self.motion_in_progress = not success
+        return success
 
     def planning_attempts(self):
         """Return the configured number of MoveIt planning attempts."""
@@ -184,10 +204,11 @@ class DrawDesign(ArmNode):
         return attempts
 
     def capture_area(self, source):
-        """Capture configured or CV cake geometry once for this session."""
-        geometry = self.geometry or self.load_geometry()
-        area = DrawingArea.configured(geometry)
-        if source == 'cv':
+        """Use detected cake geometry in CV mode, without a configured fallback."""
+        if source == 'configured':
+            geometry = self.geometry or self.load_geometry(source)
+            area = DrawingArea.configured(geometry)
+        elif source == 'cv':
             started = time.monotonic()
             timeout = float(self.get_parameter('detection_timeout').value)
             if not 0 < timeout <= 120:
@@ -197,28 +218,90 @@ class DrawDesign(ArmNode):
                 snapshot = self._detection
                 if snapshot is not None and snapshot[0] >= started:
                     try:
-                        area = DrawingArea.detected(snapshot[1], geometry.inset)
+                        values = {
+                            name: self.get_parameter(name).value
+                            for name in vars(CakeGeometry())
+                        }
+                        area = DrawingArea.detected(snapshot[1], values['inset'])
+                        # Replace every configured cake dimension BEFORE validation.
+                        values['center_x'] = area.x
+                        values['center_y'] = area.y
+                        values['diameter'] = 2.0 * (area.radius + values['inset'])
+                        values['cake_height'] = area.top_z - values['tabletop_z']
+                        if values['nozzle_offset'] < 0:
+                            values['nozzle_offset'] = None
+                        geometry = CakeGeometry(**values)
                         break
                     except (ValueError, TypeError, KeyError) as exc:
                         error = str(exc)
                 time.sleep(0.05)
             else:
                 raise ValueError(f'CV timeout: {error}')
+        else:
+            raise ValueError('source must be configured or cv')
         if area.top_z <= geometry.tabletop_z:
-            raise ValueError('Cake top must be above configured tabletop')
+            raise ValueError('Cake top must be above the calibrated tabletop')
+        self.geometry = geometry
         self.area = area
         self.home_tip = (area.x, area.y, area.top_z + geometry.clearance)
         return area
 
+    def attach_dispenser_collision(self):
+        """Attach the CAD fixed-body envelope to the standard hardware arm model."""
+        position, orientation = compose(
+            (tuple(self.get_parameter('dispenser_xyz').value),
+             quaternion_from_rpy(*self.get_parameter('dispenser_rpy').value)),
+            ((-0.01375, 0.00025, 0.1126), (0.0, 0.0, 0.0, 1.0)),
+        )
+        pose = Pose()
+        pose.position.x, pose.position.y, pose.position.z = position
+        (pose.orientation.x, pose.orientation.y,
+         pose.orientation.z, pose.orientation.w) = orientation
+        box = SolidPrimitive()
+        box.type = SolidPrimitive.BOX
+        box.dimensions = [0.1055, 0.0555, 0.2252]
+        attached = AttachedCollisionObject()
+        attached.link_name = 'end_effector_link'
+        attached.object.header.frame_id = 'end_effector_link'
+        attached.object.id = 'dispenser_fixed_envelope'
+        attached.object.operation = attached.object.ADD
+        attached.object.primitives = [box]
+        attached.object.primitive_poses = [pose]
+        attached.touch_links = [
+            'end_effector_link', 'gripper_base_link',
+            'left_finger_prox_link', 'left_finger_dist_link',
+            'right_finger_prox_link', 'right_finger_dist_link',
+        ]
+        client = self.create_client(ApplyPlanningScene, '/apply_planning_scene')
+        try:
+            if not client.wait_for_service(timeout_sec=10.0):
+                raise RuntimeError('Cannot attach dispenser: planning scene unavailable')
+            request = ApplyPlanningScene.Request()
+            request.scene.is_diff = True
+            request.scene.robot_state.is_diff = True
+            request.scene.robot_state.attached_collision_objects = [attached]
+            response = self.wait_future(client.call_async(request), 10.0)
+            if not response.success:
+                raise RuntimeError('MoveIt did not accept dispenser collision geometry')
+        finally:
+            self.destroy_client(client)
+
     def prepare_session(self, source):
         """Capture geometry, prepare the scene, and reach the safe home hover."""
-        geometry = self.load_geometry()
+        geometry = self.load_geometry(source)
         self.configure_tool()
-        self.moveit2.add_collision_box(
-            id='table', size=(1.0, 1.0, 0.05),
-            position=(0.0, 0.0, geometry.tabletop_z - 0.025),
-            quat_xyzw=(0.0, 0.0, 0.0, 1.0), frame_id='base_link')
-        time.sleep(0.5)
+        backend = self.get_parameter('icing_backend').value
+        if backend not in ('simulation', 'serial', 'dispenser'):
+            raise ValueError('icing_backend must be simulation, serial or dispenser')
+        if backend == 'dispenser' and self.ee_to_tip is None:
+            raise ValueError('dispenser backend requires tool_model:=dispenser')
+        if self.get_parameter('manage_scene').value:
+            tabletop_z = float(self.get_parameter('tabletop_z').value)
+            self.moveit2.add_collision_box(
+                id='table', size=(1.0, 1.0, 0.05),
+                position=(0.0, 0.0, tabletop_z - 0.025),
+                quat_xyzw=(0.0, 0.0, 0.0, 1.0), frame_id='base_link')
+            time.sleep(0.5)
         parked_for_camera = False
         if self.get_parameter('camera_clear_pose_enabled').value:
             self.get_logger().info(
@@ -228,23 +311,32 @@ class DrawDesign(ArmNode):
             parked_for_camera = True
         if not self.wait_for_gripper_ready() or not self.grip_dispenser():
             return False
+        # The Gazebo/MoveIt combined model already has dispenser geometry.
+        # The course hardware model needs an attached envelope after gripping.
+        if self.ee_to_tip is not None and backend != 'dispenser':
+            self.attach_dispenser_collision()
         area = self.capture_area(source)
-        backend = self.get_parameter('icing_backend').value
-        if backend not in ('simulation', 'serial'):
-            raise ValueError('icing_backend must be simulation or serial')
+        geometry = self.geometry
         if backend == 'serial':
             self.motor = SerialIcing.connect(self.get_parameter('serial_port').value)
             if not self.motor.set_rate(
                     self.get_parameter('plunger_speed_mm_s').value):
                 raise OSError(f'Could not configure stepper rate: {self.motor.error}')
+        elif backend == 'dispenser':
+            # Optional integration: no reverse package dependency is introduced.
+            from cake_dispenser_control.dispenser_client import DispenserClient
+            self.motor = DispenserClient(
+                self, self.get_parameter('bead_diameter_m').value)
+            self.motor.prepare()
         if self.pen is not None and not self.pen.clear():
             return False
-        self.moveit2.add_collision_cylinder(
-            id='detected_cake', height=geometry.cake_height,
-            radius=area.radius + geometry.inset,
-            position=(area.x, area.y, area.top_z - geometry.cake_height/2),
-            quat_xyzw=(0.0, 0.0, 0.0, 1.0), frame_id='base_link')
-        time.sleep(0.5)
+        if self.get_parameter('manage_scene').value:
+            self.moveit2.add_collision_cylinder(
+                id='detected_cake', height=geometry.cake_height,
+                radius=area.radius + geometry.inset,
+                position=(area.x, area.y, area.top_z - geometry.cake_height/2),
+                quat_xyzw=(0.0, 0.0, 0.0, 1.0), frame_id='base_link')
+            time.sleep(0.5)
         self._at_home = parked_for_camera or self.move_home(cartesian=False)
         return self._at_home
 
@@ -254,9 +346,11 @@ class DrawDesign(ArmNode):
             self.get_logger().error(f'Icing motor failure: {self.motor.error}')
             return False
         target, orientation = self.tip_target(tip, apply_dry_run)
+        self.motion_in_progress = True
         success = self.move_to_pose(
             *target, cartesian=cartesian, attempts=self.planning_attempts(),
             orientation=orientation)
+        self.motion_in_progress = not success
         return success and (self.motor is None or self.motor.error is None)
 
     def move_home(self, cartesian):
@@ -285,14 +379,57 @@ class DrawDesign(ArmNode):
                 self.ee_to_tip)
         return target, orientation
 
-    @staticmethod
-    def wait_future(future, timeout):
-        deadline = time.monotonic() + timeout
-        while rclpy.ok() and not future.done() and time.monotonic() < deadline:
+    def wait_future(self, future, timeout, check_motor=False):
+        use_ros_time = (
+            check_motor and self.get_parameter('use_sim_time').value
+        )
+
+        def clock_now():
+            if use_ros_time:
+                return self.get_clock().now().nanoseconds * 1e-9
+            return time.monotonic()
+
+        start = clock_now()
+
+        while rclpy.ok() and not future.done():
+            if check_motor and self.motor is not None and self.motor.error:
+                raise OSError(f'Icing motor failure: {self.motor.error}')
+
+            elapsed = clock_now() - start
+
+            if elapsed < 0:
+                raise RuntimeError('Clock moved backward during execution')
+
+            if elapsed >= timeout:
+                clock_name = 'simulation' if use_ros_time else 'wall'
+                raise RuntimeError(
+                    f'ROS request timed out after '
+                    f'{timeout:.1f} {clock_name} seconds'
+                )
+
             time.sleep(0.01)
+
         if not future.done():
-            raise RuntimeError('ROS request timed out')
+            raise RuntimeError('ROS shutdown while waiting for a request')
+
         return future.result()
+
+    def wait_for_stroke_motion(self, positions, stamp, result_future, timeout=10.0):
+        """Gate physical extrusion on fresh observed joint movement, not acceptance."""
+        deadline = time.monotonic() + timeout
+        while rclpy.ok() and not result_future.done():
+            if self.motor is not None and self.motor.error:
+                raise OSError(f'Icing motor failure: {self.motor.error}')
+            current = self.joint_positions()
+            age = self.get_clock().now().nanoseconds * 1e-9 - self._joint_stamp
+            if (current is not None and self._joint_stamp > stamp
+                    and -0.05 <= age <= 0.5
+                    and any(abs(a-b) > 1e-4 for a, b in zip(current, positions))):
+                return True
+            if time.monotonic() >= deadline:
+                raise RuntimeError('No fresh arm movement confirmed; icing remains OFF')
+            time.sleep(0.01)
+        return False
 
     def execute_tip_path(self, path):
         """Plan one continuous stroke, then extrude only during its execution."""
@@ -343,44 +480,81 @@ class DrawDesign(ArmNode):
             self.get_logger().error(
                 f'Stroke planning failed after {attempts} attempts')
             return False
+        trajectory_points = response.solution.joint_trajectory.points
+        times = [p.time_from_start.sec + p.time_from_start.nanosec * 1e-9
+                 for p in trajectory_points]
+        if (len(times) < 2 or any(not math.isfinite(t) or t < 0 for t in times)
+                or any(b <= a for a, b in zip(times, times[1:]))):
+            raise RuntimeError('Stroke planner returned an empty or untimed trajectory')
         goal = ExecuteTrajectory.Goal()
         goal.trajectory = response.solution
-        if not self.set_icing(True):
-            return False
         succeeded = False
         stopped = False
+        extrusion_started = False
         try:
-            goal_handle = self.wait_future(
-                self.execute_action.send_goal_async(goal), 10.0)
-            self.active_goal = goal_handle
+            # Retain the submission future: a timeout may still produce a goal.
+            start_positions = self.joint_positions()
+            start_stamp = self._joint_stamp
+            self.pending_goal = self.execute_action.send_goal_async(goal)
+            goal_handle = self.wait_future(self.pending_goal, 10.0)
+            self.active_goal = goal_handle if goal_handle.accepted else None
+            self.pending_goal = None
             if not goal_handle.accepted:
-                self.active_goal = None
                 self.get_logger().error('Stroke trajectory was rejected')
-            else:
-                outcome = self.wait_future(goal_handle.get_result_async(), 300.0)
-                succeeded = (outcome.status == 4
-                             and outcome.result.error_code.val == 1)
-                if not succeeded:
-                    self.get_logger().error('Stroke trajectory execution failed')
+                return False
+            self.active_result = goal_handle.get_result_async()
+            # Simulation flow follows measured speed. Physical serial icing also
+            # waits for fresh observed motion, since action acceptance can queue.
+            moving = not self.active_result.done()
+            if moving and self.get_parameter('icing_backend').value == 'serial':
+                if start_positions is None:
+                    raise RuntimeError('Current arm state unavailable before execution')
+                moving = self.wait_for_stroke_motion(
+                    start_positions, start_stamp, self.active_result)
+            if moving:
+                if not self.set_icing(True):
+                    return False
+                extrusion_started = True
+            outcome = self.wait_future(
+                self.active_result, max(30.0, times[-1] + 30.0), check_motor=True)
+            succeeded = (outcome.status == 4
+                         and outcome.result.error_code.val == 1
+                         and extrusion_started)
+            if outcome.status in (4, 5, 6):
                 self.active_goal = None
+                self.active_result = None
+            if not succeeded:
+                self.get_logger().error('Stroke trajectory execution failed')
         finally:
             stopped = self.set_icing(False)
         return (succeeded and stopped
                 and (self.motor is None or self.motor.error is None))
 
     def cancel_active_stroke(self):
-        """Cancel an executing Cartesian stroke before cleanup motion."""
-        if self.active_goal is None:
-            return True
+        """Confirm terminal action state before permitting any cleanup movement."""
         try:
-            result = self.wait_future(
-                self.active_goal.cancel_goal_async(), 5.0)
-            return bool(result.goals_canceling)
-        except Exception as exc:
-            self.get_logger().error(f'Could not cancel active stroke: {exc}')
-            return False
-        finally:
+            if self.pending_goal is not None:
+                handle = self.wait_future(self.pending_goal, 5.0)
+                self.active_goal = handle if handle.accepted else None
+                self.pending_goal = None
+                if self.active_goal is not None:
+                    self.active_result = self.active_goal.get_result_async()
+            if self.active_goal is None:
+                return True
+            if self.active_result is None:
+                self.active_result = self.active_goal.get_result_async()
+            if not self.active_result.done():
+                self.wait_future(self.active_goal.cancel_goal_async(), 5.0)
+            # A cancel acknowledgment is not proof that controllers stopped.
+            outcome = self.wait_future(self.active_result, 5.0)
+            if outcome.status not in (4, 5, 6):
+                raise RuntimeError(f'Execution is not terminal: {outcome.status}')
             self.active_goal = None
+            self.active_result = None
+            return True
+        except Exception as exc:
+            self.get_logger().error(f'Execution stop not confirmed: {exc}')
+            return False
 
     def draw(self, design):
         """Draw one selected design and return to the session home hover."""
@@ -393,6 +567,8 @@ class DrawDesign(ArmNode):
             f'{DESIGNS.get(design, design)}: {len(paths)} strokes; {self.area}')
         if not self.set_icing(False):
             return False
+        if self.get_parameter('icing_backend').value == 'dispenser':
+            self.motor.check_travel(paths)
         hover_z = self.area.top_z + self.geometry.clearance
         for path in paths:
             first, last = path[0], path[-1]
@@ -412,6 +588,9 @@ class DrawDesign(ArmNode):
     def return_home(self):
         """Leave icing off and return to the session home hover when possible."""
         icing_off = self.set_icing(False)
+        if (not icing_off or self.motion_in_progress
+                or (self.motor is not None and self.motor.error)):
+            return False
         if self._at_home or self.home_tip is None or self.geometry is None:
             return icing_off
         self._at_home = self.move_home(cartesian=False)
@@ -472,9 +651,9 @@ def main():
     finally:
         # Keep the executor alive while the icing adapter acknowledges OFF.
         if rclpy.ok():
+            icing_off = node.set_icing(False)
             cancelled = node.cancel_active_stroke()
-            node.set_icing(False)
-            if cancelled:
+            if cancelled and icing_off and not node.motion_in_progress:
                 node.return_home()
         if node.motor is not None:
             node.motor.close()

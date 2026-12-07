@@ -177,3 +177,10 @@ done
 
 These check volume accounting, command permissions, synchronized sampling and
 scene alignment. Package-template style/license tests are separate.
+
+## Main team drawing entry point
+
+After starting simulation.launch.py, run team_drawing.launch.py for a configured
+4 cm circle. The team's draw_design calls dispenser_client.py, also used by the
+standalone demo. Do not run both drawing programs simultaneously. See
+../../../../docs/TEAM_INTEGRATION_UPDATE.md in the source repository for details.

@@ -167,18 +167,23 @@ ros2 run cake_moveit draw_design --source cv --ros-args \
   --params-file "$(ros2 pkg prefix --share cake_moveit)/config/hardware.yaml"
 ```
 
-The node sends `ON` only for drawing strokes. It sends `OFF` before every lift,
-transfer, return, error, and normal shutdown. `Ctrl+C` requests OFF and a return
-to the session hover while ROS remains available. The Arduino watchdog is the
+The node sends `ON` only after a stroke goal is accepted and fresh arm joint
+movement is observed. This is not a hardware-synchronized trigger; calibrate the
+initial gap and extrusion delay. It sends `OFF` before every lift,
+transfer, return, error, and normal shutdown. `Ctrl+C` requests OFF and cancels an active stroke. A return is requested only
+after a successful OFF and confirmed terminal execution, with no uncertain
+approach motion or latched motor fault. The Arduino watchdog is the
 independent fallback if communication stops.
 
 ## What is and is not modeled
 
 The detector publishes the cake center, top Z, and radius in `base_link`. The
 drawing node subtracts the configured inset and creates matching MoveIt table and
-cake collision objects. The standard Kinova MoveIt model does not contain the
-dispenser mesh; motion uses the calibrated rigid transform, and the elevated dry
-run is required to check dispenser-body clearance. The physical arm, camera
+cake collision objects. The standard Kinova model has no dispenser mesh. This drawing program attaches
+a calibrated-pose CAD bounding box for the fixed dispenser after gripping. Motion
+uses the full rigid transform. The box is conservative; use the elevated test to
+verify tool calibration and body clearance. The attachment remains in the scene
+while the gripper holds the tool; update/remove it when removing the real tool. The physical arm, camera
 transform, tool transform, icing flow, and remaining syringe volume cannot be
 validated by repository tests.
 
