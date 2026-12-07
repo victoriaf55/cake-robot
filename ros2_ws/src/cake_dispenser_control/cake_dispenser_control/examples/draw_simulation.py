@@ -11,16 +11,15 @@ from geometry_msgs.msg import Pose
 from moveit_msgs.action import ExecuteTrajectory
 from moveit_msgs.srv import GetCartesianPath
 from pymoveit2 import MoveIt2
-from rcl_interfaces.srv import GetParameters
 from rclpy.action import ActionClient
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.time import Time
 from sensor_msgs.msg import JointState
-from std_msgs.msg import Float64, String
-from std_srvs.srv import Trigger
+from std_msgs.msg import String
 from tf2_ros import Buffer, TransformException, TransformListener
+from cake_dispenser_control.dispenser_client import DispenserClient
 
 
 def wait_future(future, timeout):
@@ -53,10 +52,6 @@ class DispenserDrawing(Node):
 
         self.execute_motion = bool(self.value("execute"))
         self.extrude = bool(self.value("dispense"))
-        self.dispensing = False
-        self.model = {}
-        self.previous_sample = None
-        self.held_speed = 0.0
         self.latest_detection = None
         self.detection_received = 0.0
         self.state = None
@@ -67,11 +62,7 @@ class DispenserDrawing(Node):
         diameter = float(self.value("bead_diameter_m"))
         if not math.isfinite(diameter) or not 0 < diameter <= 0.010:
             raise ValueError("Bead diameter must be above 0 and at most 10 mm")
-        self.bead_area = math.pi * diameter**2 / 4.0
-
-        self.motor_pub = self.create_publisher(Float64, "/dispenser/motor_rpm", 10)
-        self.stop_client = self.create_client(Trigger, "/dispenser/stop")
-        self.create_timer(0.05, self.heartbeat)
+        self.dispenser = DispenserClient(self, diameter)
         self.create_subscription(JointState, "/joint_states", self.receive_state, 10)
         self.create_subscription(String, "/cake_detection/result",
                                  self.receive_detection, 10)
@@ -105,37 +96,13 @@ class DispenserDrawing(Node):
         except (TypeError, json.JSONDecodeError) as exc:
             self.get_logger().warn(f"Ignored invalid cake detection JSON: {exc}")
 
-    def read_parameters(self, remote_node, names):
-        client = self.create_client(GetParameters, f"/{remote_node}/get_parameters")
-        if not client.wait_for_service(timeout_sec=10.0):
-            raise RuntimeError(f"{remote_node} parameters unavailable")
-        request = GetParameters.Request()
-        request.names = names
-        result = wait_future(client.call_async(request), 10.0)
-        values = []
-        for name, value in zip(names, result.values):
-            number = (value.double_value if value.type == 3
-                      else float(value.integer_value) if value.type == 2 else math.nan)
-            if not math.isfinite(number) or number <= 0:
-                raise RuntimeError(f"Invalid positive numeric parameter: {name}")
-            values.append(number)
-        return values
-
     def initialize(self):
-        lead, ratio, maximum, stroke = self.read_parameters(
-            "dispenser_motor", ["screw_lead_m_per_rev", "motor_to_screw_ratio",
-                                "max_motor_rpm", "stroke_m"])
-        effective_area, = self.read_parameters(
-            "dispenser_flow", ["effective_area_m2"])
-        self.model.update(lead=lead, ratio=ratio, max_rpm=maximum,
-                          stroke=stroke, area=effective_area)
+        self.dispenser.prepare()
         if not self.cartesian_client.wait_for_service(timeout_sec=15.0):
             raise RuntimeError("Cartesian planning service unavailable")
         if self.execute_motion:
             if not self.execute_action.wait_for_server(timeout_sec=10.0):
                 raise RuntimeError("Trajectory execution action unavailable")
-            if self.extrude and not self.stop_client.wait_for_service(timeout_sec=5.0):
-                raise RuntimeError("Dispenser stop service unavailable")
         deadline = time.monotonic() + 15.0
         while time.monotonic() < deadline:
             try:
@@ -211,49 +178,9 @@ class DispenserDrawing(Node):
                 raise RuntimeError("Nozzle preparation failed")
             time.sleep(0.2)
 
-    def heartbeat(self):
-        command = 0.0
-        if self.dispensing and self.model:
-            try:
-                transform = self.buffer.lookup_transform(
-                    "base_link", "dispenser_nozzle_tip", Time())
-                stamp = (transform.header.stamp.sec
-                         + transform.header.stamp.nanosec * 1e-9)
-                now = self.get_clock().now().nanoseconds * 1e-9
-                p = transform.transform.translation
-                position = (p.x, p.y, p.z)
-                if 0.0 <= now - stamp <= 0.5:
-                    if self.previous_sample is None:
-                        self.held_speed = 0.0
-                    elif stamp != self.previous_sample[0]:
-                        dt = stamp - self.previous_sample[0]
-                        speed = math.dist(position, self.previous_sample[1]) / dt \
-                            if 0 < dt <= 0.5 else 0.0
-                        self.held_speed = speed if 0.0001 <= speed <= 0.05 else 0.0
-                    self.previous_sample = (stamp, position)
-                    requested = (self.bead_area * self.held_speed * 60.0
-                                 * self.model["ratio"]
-                                 / (self.model["area"] * self.model["lead"]))
-                    command = min(requested, self.model["max_rpm"])
-                else:
-                    self.previous_sample = None
-                    self.held_speed = 0.0
-            except TransformException:
-                self.previous_sample = None
-                self.held_speed = 0.0
-        else:
-            self.previous_sample = None
-            self.held_speed = 0.0
-        self.motor_pub.publish(Float64(data=float(command)))
-
     def stop_icing(self):
-        self.dispensing = False
-        self.heartbeat()
-        if self.extrude and self.stop_client.service_is_ready():
-            result = wait_future(
-                self.stop_client.call_async(Trigger.Request()), 3.0)
-            if not result.success:
-                raise RuntimeError("Dispenser stop was not acknowledged")
+        if not self.dispenser.set_enabled(False):
+            raise RuntimeError(self.dispenser.error)
 
     def run_segment(self, targets, drawing):
         self.stop_icing()
@@ -305,9 +232,12 @@ class DispenserDrawing(Node):
         if not self.goal_handle.accepted:
             raise RuntimeError("Trajectory rejected")
         try:
-            self.dispensing = drawing and self.extrude
+            if not self.dispenser.set_enabled(drawing and self.extrude):
+                raise RuntimeError(self.dispenser.error)
             outcome = wait_future(self.goal_handle.get_result_async(), seconds + 30.0)
             self.goal_finished = True
+            if self.dispenser.error:
+                raise RuntimeError(self.dispenser.error)
             if outcome.status != 4 or outcome.result.error_code.val != 1:
                 raise RuntimeError("Trajectory execution failed")
         finally:
@@ -316,13 +246,7 @@ class DispenserDrawing(Node):
     def check_icing_capacity(self, paths):
         if not (self.execute_motion and self.extrude):
             return
-        index = self.state.name.index("dispenser_plate_joint")
-        remaining = self.model["stroke"] - self.state.position[index]
-        length = sum(math.dist(a, b) for path in paths
-                     for a, b in zip(path, path[1:]))
-        required = self.bead_area * length / self.model["area"]
-        if remaining < required + 0.001:
-            raise RuntimeError("Insufficient plate travel; retract first")
+        self.dispenser.check_travel(paths)
 
     def draw(self, design, area, home):
         gap = float(self.value("nozzle_gap_m"))
@@ -374,6 +298,7 @@ class DispenserDrawing(Node):
             self.stop_icing()
         except Exception:
             pass
+        self.dispenser.close()
         if (self.goal_handle is not None and not self.goal_finished
                 and rclpy.ok()):
             try:

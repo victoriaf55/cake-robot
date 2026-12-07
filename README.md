@@ -132,3 +132,12 @@ terminal windows. Keep the original `docker run` terminal open until shutdown;
 The current instructions above and the package README supersede the earlier
 incremental debugging notes in `docs/BEAD_TIMING_FIX.md`,
 `docs/DISPENSER_SIMULATION.md` and `docs/DISPENSING_COMMAND_FIX.md`.
+
+## Reviewed team drawing integration
+
+The main team drawing program now supports the simulated dispenser backend while
+preserving the calibrated tool-transform path and full-stroke planner. See
+[the update and test steps](docs/TEAM_INTEGRATION_UPDATE.md). The first simulation
+test is `ros2 launch cake_dispenser_control team_drawing.launch.py` after the
+combined simulator starts. It executes a small circle. Serial hardware profiles
+remain separate; use their measured values and elevated test procedure.

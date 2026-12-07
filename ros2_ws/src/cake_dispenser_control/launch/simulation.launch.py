@@ -6,6 +6,7 @@ from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 
@@ -32,7 +33,9 @@ def generate_launch_description():
         Node(
             package="cake_dispenser_control",
             executable="gazebo_scene",
-            parameters=[PathJoinSubstitution([share, "config", "scene.yaml"])],
+            parameters=[PathJoinSubstitution([share, "config", "scene.yaml"]),
+                        {"show_camera": ParameterValue(
+                            LaunchConfiguration("cv"), value_type=bool)}],
             condition=IfCondition(LaunchConfiguration("gazebo_scene")),
             output="screen",
         ),

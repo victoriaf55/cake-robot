@@ -180,3 +180,16 @@ the physical flow rate and transform calibration still require hardware checks.
 For the physical Kinova, calibrated D435i, full dispenser transform, elevated dry
 run, and final serial-icing commands, follow
 [`docs/PHYSICAL_KINOVA_RUN.md`](../../../docs/PHYSICAL_KINOVA_RUN.md).
+
+## Reviewed integration behavior
+
+See docs/TEAM_INTEGRATION_UPDATE.md for the current small-circle simulation test.
+`icing_backend:=simulation` remains a no-motor visualization mode for physical dry
+runs. `icing_backend:=dispenser` calls cake_dispenser_control's shared client and
+requires the combined simulation; it is selected by team_drawing.launch.py.
+`icing_backend:=serial` keeps Arduino RATE/ON/OFF. The team runner plans complete
+strokes; the older paragraph about per-waypoint planning no longer describes it.
+Serial ON follows accepted execution and observed fresh arm motion. Cleanup now
+requires successful icing OFF and terminal action confirmation before returning.
+The hardware dispenser gets an attached CAD collision envelope; measured mounting
+and flow calibration are still required.
