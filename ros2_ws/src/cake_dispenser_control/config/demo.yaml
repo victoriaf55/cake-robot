@@ -20,12 +20,6 @@ dispenser_design_simulation:
     bead_diameter_m: 0.0025
     segments: 64
     auto_prepare: true
-    close_gripper: true
-    gripper_action: /gen3_lite_2f_gripper_controller/gripper_cmd
-    gripper_closed_position: 0.529958
-    gripper_max_effort: 30.0
-    gripper_timeout_s: 15.0
-    confirm_gripper_ready: false
 
 dispenser_drawing_pose_test:
   ros__parameters:
