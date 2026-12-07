@@ -17,8 +17,8 @@ draw_design:
     camera_clear_pose_enabled: true
     camera_clear_joint_positions: [-1.087863723, -0.448549618, 2.439621228, 1.012640032, -1.349139512, -1.437627705]
     planning_attempts: 5
-    velocity_scaling: 0.03
-    acceleration_scaling: 0.03
+    velocity_scaling: 0.05
+    acceleration_scaling: 0.05
     cartesian_max_step: 0.002
     tabletop_z: -0.01
     cake_height: 0.02
