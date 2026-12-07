@@ -15,8 +15,8 @@ draw_design:
     gripper_timeout_s: 15.0
     confirm_gripper_ready: true
     camera_clear_pose_enabled: true
-    camera_clear_joint_positions: [5.195321584, 5.834635689, 2.439621228, 1.012640032, 4.934045795, 4.845557602]
-    planning_attempts: 5
+camera_clear_joint_positions:
+  [-1.087863723, -0.448549618, 2.439621228, 1.012640032, -1.349139512, -1.437627705]    planning_attempts: 5
     velocity_scaling: 0.03
     acceleration_scaling: 0.03
     cartesian_max_step: 0.002
