@@ -7,6 +7,7 @@ import time
 
 import rclpy
 from cake_moveit.scripts.designs import DrawingArea, parse_design_choice, strokes
+from cake_moveit.scripts.gripper import DispenserGripper
 from geometry_msgs.msg import Pose
 from moveit_msgs.action import ExecuteTrajectory
 from moveit_msgs.srv import GetCartesianPath
@@ -46,6 +47,11 @@ class DispenserDrawing(Node):
             "clearance_m": 0.020, "home_clearance_m": 0.050,
             "bead_diameter_m": 0.0025, "segments": 64,
             "auto_prepare": True,
+            "close_gripper": True,
+            "gripper_action": "/gen3_lite_2f_gripper_controller/gripper_cmd",
+            "gripper_closed_position": 0.529958,
+            "gripper_max_effort": 30.0, "gripper_timeout_s": 15.0,
+            "confirm_gripper_ready": False,
         }
         for name, value in defaults.items():
             self.declare_parameter(name, value)
@@ -58,6 +64,7 @@ class DispenserDrawing(Node):
         self.goal_handle = None
         self.goal_finished = False
         self.virtual_positions = {}
+        self.gripper = None
 
         diameter = float(self.value("bead_diameter_m"))
         if not math.isfinite(diameter) or not 0 < diameter <= 0.010:
@@ -117,6 +124,37 @@ class DispenserDrawing(Node):
             time.sleep(0.1)
         raise RuntimeError("Nozzle TF, joint state, or MoveIt state unavailable")
 
+    def grip_dispenser(self):
+        """Close the simulated gripper around the already-mounted dispenser."""
+        if not bool(self.value("close_gripper")):
+            return
+        if not self.execute_motion:
+            self.get_logger().info(
+                "Planning only; leaving the simulated gripper open")
+            return
+        if bool(self.value("confirm_gripper_ready")):
+            prompt = (
+                "Place the dispenser between the open fingers, then type ready "
+                "to close the gripper (or n to stop): ")
+            while rclpy.ok():
+                try:
+                    answer = input(prompt).strip().lower()
+                except EOFError as exc:
+                    raise RuntimeError(
+                        "Input closed before gripper confirmation") from exc
+                if answer == "ready":
+                    break
+                if answer in ("n", "q", "quit", "exit"):
+                    raise RuntimeError("Stopped before closing the gripper")
+                print("Type ready to close or n to stop.")
+        self.get_logger().info("Closing gripper around the dispenser")
+        self.gripper = DispenserGripper(
+            self, str(self.value("gripper_action")))
+        self.gripper.close(
+            self.value("gripper_closed_position"),
+            self.value("gripper_max_effort"),
+            self.value("gripper_timeout_s"))
+
     def drawing_area(self):
         source = str(self.value("geometry_source")).lower()
         if source == "configured":
@@ -143,6 +181,31 @@ class DispenserDrawing(Node):
                     last_error = str(exc)
             time.sleep(0.05)
         raise RuntimeError(f"No fresh valid cake detection arrived: {last_error}")
+
+    @staticmethod
+    def area_with_inset(cake_area, inset):
+        """Return the usable disk for an inset from the captured cake edge."""
+        inset = float(inset)
+        if not math.isfinite(inset) or inset < 0:
+            raise ValueError("Inset must be a finite nonnegative distance")
+        return DrawingArea(
+            cake_area.x, cake_area.y, cake_area.top_z,
+            cake_area.radius - inset)
+
+    @staticmethod
+    def prompt_inset(current):
+        """Prompt in millimetres and return metres; blank retains the value."""
+        answer = input(
+            f"Inset from cake edge in mm [{current * 1000:.1f}]: ").strip()
+        if not answer:
+            return current
+        try:
+            inset = float(answer) / 1000.0
+        except ValueError as exc:
+            raise ValueError("Inset must be a number in millimetres") from exc
+        if not math.isfinite(inset) or inset < 0:
+            raise ValueError("Inset must be a finite nonnegative distance")
+        return inset
 
     @staticmethod
     def downward_pose(point):
@@ -271,22 +334,35 @@ class DispenserDrawing(Node):
 
     def run(self):
         self.initialize()
+        self.grip_dispenser()
+        initial_inset = float(self.value("inset_m"))
         area = self.drawing_area()
+        cake_area = DrawingArea(
+            area.x, area.y, area.top_z, area.radius + initial_inset)
         home = (area.x - area.radius, area.y,
                 area.top_z + float(self.value("home_clearance_m")))
         self.prepare(home)
         if bool(self.value("interactive")):
+            inset = initial_inset
             while rclpy.ok():
                 try:
                     choice = parse_design_choice(input(
                         "Design [1 circle, 2 star, 3 smiley, n exit]: "))
+                    if choice is None:
+                        break
+                    requested_inset = self.prompt_inset(inset)
+                    area = self.area_with_inset(cake_area, requested_inset)
+                    inset = requested_inset
                 except ValueError as exc:
                     print(exc)
                     continue
                 except EOFError:
                     break
-                if choice is None:
-                    break
+                home = (area.x - area.radius, area.y,
+                        area.top_z + float(self.value("home_clearance_m")))
+                self.get_logger().info(
+                    f"Using {inset * 1000:.1f} mm inset; "
+                    f"drawing radius={area.radius:.4f} m")
                 self.draw(choice, area, home)
         else:
             choice = parse_design_choice(str(self.value("design")))

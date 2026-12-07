@@ -42,6 +42,15 @@ class GazeboModelTest(unittest.TestCase):
         self.assertIn("dispenser_plate_joint", joints)
         self.assertIn("finger_mimic", joints)
 
+    def test_gripper_starts_open_for_demo_close(self):
+        prepared = ET.fromstring(prepare_model(
+            model("gz_ros2_control/GzSimSystem")))
+        initial = prepared.find(
+            "./ros2_control/joint[@name='right_finger_bottom_joint']/"
+            "state_interface[@name='position']/param[@name='initial_value']")
+        self.assertIsNotNone(initial)
+        self.assertEqual(initial.text, "0.0")
+
 
 if __name__ == "__main__":
     unittest.main()

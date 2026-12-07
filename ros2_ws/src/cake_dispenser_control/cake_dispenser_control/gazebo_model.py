@@ -61,7 +61,7 @@ def prepare_model(xml):
             ET.SubElement(entry, "state_interface", name="position")
             ET.SubElement(entry, "state_interface", name="velocity")
 
-    # Start the simulated gripper at our saved visual gripping position.
+    # Start open; the drawing demo closes to the saved visual gripping position.
     finger = main.find("./joint[@name='right_finger_bottom_joint']")
     if finger is not None:
         interface = finger.find("./state_interface[@name='position']")
@@ -69,7 +69,7 @@ def prepare_model(xml):
             initial = interface.find("./param[@name='initial_value']")
             if initial is None:
                 initial = ET.SubElement(interface, "param", name="initial_value")
-            initial.text = "0.529958"
+            initial.text = "0.0"
 
     if main.find("./joint[@name='dispenser_plate_joint']") is None:
         plate = ET.SubElement(main, "joint", name="dispenser_plate_joint")

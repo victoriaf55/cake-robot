@@ -16,7 +16,7 @@ ros2 launch cake_dispenser_control simulation.launch.py
 ros2 launch cake_dispenser_control demo.launch.py
 ros2 launch cake_dispenser_control demo.launch.py execute:=true dispense:=true
 
-# Keep prompting for designs; n exits. Every design returns to shared home.
+# Keep prompting for designs and edge inset; n exits.
 ros2 launch cake_dispenser_control demo.launch.py \
   interactive:=true execute:=true dispense:=true
 
@@ -35,11 +35,18 @@ need `--ros-args -p use_sim_time:=true` when used with Gazebo.
 `demo.launch.py` accepts `action:=prepare|draw`, `design:=circle|star|smiley`,
 `interactive:=true|false`, `geometry_source:=configured|cv`,
 `execute:=true|false` and `dispense:=true|false`. It loads `config/demo.yaml`.
-The draw action prepares the actual nozzle automatically. With CV selected, it
-captures one fresh valid `/cake_detection/result`, applies the 10 mm inset, and
-uses that area for the whole interactive session. The synthetic camera is a
+The executed draw action closes the simulated gripper from its open starting
+position to the saved dispenser-holding position, then prepares the actual nozzle.
+With CV selected, it captures one fresh valid `/cake_detection/result`. Before
+each interactive design, enter an edge inset in millimetres or press Enter to
+retain the preceding value. The same captured cake center and boundary are reused;
+only the usable drawing radius changes. The synthetic camera is a
 noise-free source that exercises the real segmentation, depth, and TF code; it
 does not model RealSense noise, shadows, occlusion, or Gazebo rendering.
+
+The physical `cake_moveit draw_design` workflow remains separate. Its hardware
+YAML sets `confirm_gripper_ready: true`, so after reaching the camera-clear retract
+pose it tells the user to insert the dispenser and waits for `ready` before closing.
 
 ## Saved working configuration
 
@@ -47,7 +54,7 @@ does not model RealSense noise, shadows, occlusion, or Gazebo rendering.
 | --- | --- |
 | `config/dispenser.yaml` | 8 mm/rev assumed screw lead, 1:1 ratio, 57 mm stroke, 37.5 RPM cap, uncalibrated 0.0001 m2 effective-area gain; 3000 frosting markers |
 | `config/scene.yaml` | Shared wildcard ROS parameters for both scene nodes: cake center (0.60,0), diameter 0.3048 m, height 0.020 m, platform top -0.0001 m, size (1.60,1.0,0.05) m, Gazebo base height 0.30 m |
-| `config/demo.yaml` | 0.1424 m drawing radius, cake top 0.0199 m, 10 mm CV inset, nozzle gap 0.002 m, 2.5 mm bead, common home (0.4576,0,0.0699) m |
+| `config/demo.yaml` | 0.1424 m default drawing radius, cake top 0.0199 m, 10 mm default inset, nozzle gap 0.002 m, 2.5 mm bead, simulated gripper closes to 0.529958 rad |
 | Description package Xacro | Parent `end_effector_link`, mount XYZ (0.080,0,0.130) m and RPY (0,-pi/2,0), nozzle CAD position (0.00525,0,0) m |
 | Description package RViz config | Robot, cake/platform and frosting displays, camera tool and overview viewpoint |
 
