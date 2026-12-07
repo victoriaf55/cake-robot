@@ -8,19 +8,30 @@ from pathlib import Path
 def prepare_model(xml):
     robot = ET.fromstring(xml)
 
+    # The course Jazzy images have used both names for the same Gazebo system
+    # plugin. Select the arm's system by its role instead of one spelling.
+    gazebo_plugins = {
+        "gz_ros2_control/GazeboSimSystem",
+        "gz_ros2_control/GzSimSystem",
+    }
     systems = [
         c for c in robot.findall("ros2_control")
-        if c.findtext("hardware/plugin") == "gz_ros2_control/GazeboSimSystem"
+        if (c.get("name") != "GripperHardwareInterface"
+            and c.findtext("hardware/plugin") in gazebo_plugins)
     ]
     if len(systems) != 1:
-        raise ValueError("Expected exactly one main GazeboSimSystem")
+        found = [
+            (c.get("name"), c.findtext("hardware/plugin"))
+            for c in robot.findall("ros2_control")
+        ]
+        raise ValueError(
+            f"Expected exactly one main GazeboSimSystem; found {found}")
 
     main = systems[0]
 
     for control in list(robot.findall("ros2_control")):
         if (control.get("name") == "GripperHardwareInterface"
-                and control.findtext("hardware/plugin")
-                == "gz_ros2_control/GzSimSystem"):
+                and control.findtext("hardware/plugin") in gazebo_plugins):
             robot.remove(control)
 
     # Export state interfaces for the gripper's existing URDF mimic joints.
