@@ -1,8 +1,8 @@
-# Cookie cake decorating robot
+# Final Project: Cookie Cake Decorating
+
+ECE 383 / ME 555: Introduction to Robotics and Automation (Fall 2026)
 
 A Kinova Gen3 Lite decorates cookie cakes with a custom, stepper-driven frosting dispenser. An overhead Intel RealSense D435i locates the cake, and ROS 2 Jazzy connects the OpenCV detector, MoveIt motion planner, and drawing program. The robot can draw a circle, star, or smiley. This repository also includes a Gazebo simulation of the arm and dispenser.
-
-*ECE 383 / ME 555 · Introduction to Robotics and Automation · Fall 2026*
 
 ## Run the project
 
