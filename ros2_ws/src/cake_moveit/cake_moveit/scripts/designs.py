@@ -31,6 +31,7 @@ class DrawingArea:
     top_z: float
     radius: float
 
+    # Validate the fitted disk before any design uses it for arm targets.
     def __post_init__(self):
         if not all(math.isfinite(v) for v in vars(self).values()):
             raise ValueError('Drawing area must be finite')
@@ -92,11 +93,14 @@ class DrawingArea:
         # Monotone-chain convex hull in XY, counterclockwise.
         xy = sorted(set((p[0], p[1]) for p in boundary))
 
+        # Return the signed 2-D area used by the convex-hull algorithm.
         def cross(a, b, c):
             return (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0])
 
+        # Build one monotone half of the convex boundary.
         def half(vertices):
             hull = []
+            # Remove inward turns so the retained vertices remain convex.
             for p in vertices:
                 while len(hull) >= 2 and cross(hull[-2], hull[-1], p) <= 0:
                     hull.pop()
@@ -117,6 +121,7 @@ def strokes(design, area, gap=0.002, segments=180):
     if segments < 12 or not math.isfinite(gap) or gap < 0:
         raise ValueError('Need at least 12 segments and a finite nonnegative gap')
 
+    # Sample a circular arc in normalized design coordinates.
     def arc(cx, cy, radius, start, sweep, count):
         return [(cx + radius * math.cos(start + sweep*i/count),
                  cy + radius * math.sin(start + sweep*i/count))
@@ -137,6 +142,7 @@ def strokes(design, area, gap=0.002, segments=180):
                  arc(0, 0, 0.55, math.pi, math.pi, segments//2)]
     else:
         raise ValueError(f'Unknown design: {design}')
+    # Scale and translate normalized points into base_link coordinates.
     return [[(area.x + area.radius*x, area.y + area.radius*y, area.top_z + gap)
              for x, y in path] for path in paths]
 
@@ -149,6 +155,7 @@ def execute_strokes(paths, hover_z, move, icing):
     """
     if not icing(False):
         return False
+    # Execute each disconnected stroke with icing-off transfers between them.
     for index, path in enumerate(paths):
         start = path[0]
         if not move((start[0], start[1], hover_z), index != 0):
@@ -175,11 +182,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('design', choices=list(DESIGNS) + list(DESIGNS.values()))
     parser.add_argument('--detection', help='Saved metric /cake_detection/result JSON')
+    # Expose each geometry field as a command-line preview option.
     for name, value in vars(CakeGeometry()).items():
         parser.add_argument('--' + name.replace('_', '-'), default=value,
                             type=int if name == 'segments' else float)
     args = vars(parser.parse_args())
     design, detection = args.pop('design'), args.pop('detection')
+    # Use CV geometry when supplied; otherwise preview configured geometry.
     try:
         geometry = CakeGeometry(**args)
         if detection:

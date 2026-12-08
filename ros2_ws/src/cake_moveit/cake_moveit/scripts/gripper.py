@@ -12,13 +12,16 @@ from rclpy.action import ActionClient
 class DispenserGripper:
     """Close the standard Kinova gripper and leave its controller holding."""
 
+    # Bind an action client to the Kinova gripper controller.
     def __init__(self, node, action_name):
         self.node = node
         self.client = ActionClient(node, GripperCommand, action_name)
 
+    # Wait synchronously while the node's background executor handles callbacks.
     @staticmethod
     def _wait(future, timeout):
         deadline = time.monotonic() + timeout
+        # Poll until the action completes, ROS stops, or the deadline expires.
         while rclpy.ok() and not future.done() and time.monotonic() < deadline:
             time.sleep(0.01)
         if not future.done():
@@ -30,6 +33,7 @@ class DispenserGripper:
         position = float(position)
         max_effort = float(max_effort)
         timeout = float(timeout)
+        # Reject unsafe or nonsensical commands before contacting the controller.
         if not all(math.isfinite(v) for v in (position, max_effort, timeout)):
             raise ValueError('Gripper parameters must be finite')
         if not 0.0 <= position <= 1.0:
@@ -47,6 +51,7 @@ class DispenserGripper:
             raise RuntimeError('Kinova gripper rejected the close command')
         outcome = self._wait(handle.get_result_async(), timeout)
         result = outcome.result
+        # A successful stall means the fingers are holding the dispenser securely.
         holding = bool(result.reached_goal or result.stalled)
         if outcome.status != GoalStatus.STATUS_SUCCEEDED or not holding:
             raise RuntimeError(

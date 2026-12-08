@@ -8,6 +8,7 @@ from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 
 
+# Start the physical D435i, calibrated frame transforms, and cake detector.
 def generate_launch_description():
     camera_launch = PathJoinSubstitution([
         FindPackageShare("project_cameras"), "launch", "realsense.launch.py"])

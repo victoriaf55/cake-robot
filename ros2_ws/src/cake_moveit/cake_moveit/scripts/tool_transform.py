@@ -3,6 +3,7 @@
 import math
 
 
+# Normalize a quaternion so subsequent rotations preserve lengths.
 def normalize_quaternion(q):
     norm = math.sqrt(sum(value * value for value in q))
     if not math.isfinite(norm) or norm <= 0:
@@ -10,6 +11,7 @@ def normalize_quaternion(q):
     return tuple(value / norm for value in q)
 
 
+# Compose two quaternions using the Hamilton product.
 def quaternion_multiply(a, b):
     ax, ay, az, aw = a
     bx, by, bz, bw = b
@@ -21,11 +23,13 @@ def quaternion_multiply(a, b):
     )
 
 
+# Invert a unit quaternion to reverse a rotation.
 def quaternion_conjugate(q):
     x, y, z, w = normalize_quaternion(q)
     return (-x, -y, -z, w)
 
 
+# Rotate a three-dimensional vector by a quaternion.
 def rotate(q, vector):
     q = normalize_quaternion(q)
     pure = (float(vector[0]), float(vector[1]), float(vector[2]), 0.0)
@@ -34,6 +38,7 @@ def rotate(q, vector):
     return result[:3]
 
 
+# Convert roll, pitch, and yaw angles into an XYZW quaternion.
 def quaternion_from_rpy(roll, pitch, yaw):
     cr, sr = math.cos(roll/2), math.sin(roll/2)
     cp, sp = math.cos(pitch/2), math.sin(pitch/2)
@@ -57,6 +62,7 @@ def compose(first, second):
     )
 
 
+# Invert a rigid transform expressed as translation plus quaternion.
 def inverse(transform):
     translation, quaternion = transform
     inverse_q = quaternion_conjugate(quaternion)

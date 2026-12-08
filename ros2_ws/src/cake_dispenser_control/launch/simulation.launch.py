@@ -10,10 +10,12 @@ from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 
+# Compose the complete Gazebo, MoveIt, CV, motor, flow, and frosting simulation.
 def generate_launch_description():
     share = FindPackageShare("cake_dispenser_control")
     settings = PathJoinSubstitution([share, "config", "dispenser.yaml"])
 
+    # Resolve one package-local launch file into an include action.
     def include(filename):
         return IncludeLaunchDescription(
             PythonLaunchDescriptionSource(

@@ -36,8 +36,10 @@ from cake_moveit.scripts.tool_transform import (
 class DrawDesign(ArmNode):
     """Fit one cake, then draw one or more designs in a shared session."""
 
+    # Configure the complete CV, MoveIt, gripper, and icing-control session.
     def __init__(self):
         super().__init__('draw_design')
+        # Declare every configurable cake-geometry field as a ROS parameter.
         for name, value in vars(CakeGeometry()).items():
             self.declare_parameter(name, -1.0 if value is None else value)
         self.declare_parameter('visualize_pen', False)
@@ -166,6 +168,7 @@ class DrawDesign(ArmNode):
         prompt = (
             'Retract reached. Place the dispenser between the open fingers, '
             'then type ready to close the gripper (or n to stop): ')
+        # Continue prompting until the user explicitly authorizes grip closure.
         while rclpy.ok():
             try:
                 answer = input(prompt).strip().lower()
@@ -214,6 +217,7 @@ class DrawDesign(ArmNode):
             if not 0 < timeout <= 120:
                 raise ValueError('detection_timeout must be in (0, 120] seconds')
             error = 'No new metric detection received'
+            # Wait for a detection received after this capture request began.
             while rclpy.ok() and time.monotonic() - started < timeout:
                 snapshot = self._detection
                 if snapshot is not None and snapshot[0] >= started:
@@ -379,11 +383,13 @@ class DrawDesign(ArmNode):
                 self.ee_to_tip)
         return target, orientation
 
+    # Wait for a ROS future while enforcing timeout and motor health.
     def wait_future(self, future, timeout, check_motor=False):
         use_ros_time = (
             check_motor and self.get_parameter('use_sim_time').value
         )
 
+        # Select simulated time only when monitoring simulated motor execution.
         def clock_now():
             if use_ros_time:
                 return self.get_clock().now().nanoseconds * 1e-9
@@ -391,6 +397,7 @@ class DrawDesign(ArmNode):
 
         start = clock_now()
 
+        # Keep checking faults and timeout while the executor services the future.
         while rclpy.ok() and not future.done():
             if check_motor and self.motor is not None and self.motor.error:
                 raise OSError(f'Icing motor failure: {self.motor.error}')
@@ -417,6 +424,7 @@ class DrawDesign(ArmNode):
     def wait_for_stroke_motion(self, positions, stamp, result_future, timeout=10.0):
         """Gate physical extrusion on fresh observed joint movement, not acceptance."""
         deadline = time.monotonic() + timeout
+        # Do not start physical extrusion until fresh joint motion is observed.
         while rclpy.ok() and not result_future.done():
             if self.motor is not None and self.motor.error:
                 raise OSError(f'Icing motor failure: {self.motor.error}')
@@ -457,6 +465,7 @@ class DrawDesign(ArmNode):
             self.get_parameter('velocity_scaling').value)
         request.max_acceleration_scaling_factor = float(
             self.get_parameter('acceleration_scaling').value)
+        # Convert every nozzle waypoint into an end-effector waypoint.
         for tip in path:
             target, orientation = self.tip_target(tip)
             pose = Pose()
@@ -466,6 +475,7 @@ class DrawDesign(ArmNode):
             request.waypoints.append(pose)
         response = None
         attempts = self.planning_attempts()
+        # Retry Cartesian planning without moving or enabling icing on failure.
         for attempt in range(1, attempts + 1):
             candidate = self.wait_future(
                 self.cartesian_client.call_async(request), 30.0)
@@ -570,6 +580,7 @@ class DrawDesign(ArmNode):
         if self.get_parameter('icing_backend').value == 'dispenser':
             self.motor.check_travel(paths)
         hover_z = self.area.top_z + self.geometry.clearance
+        # Draw each disconnected stroke with icing-off transfers between strokes.
         for path in paths:
             first, last = path[0], path[-1]
             # Transfers occur with icing off and use free-space planning. Only
@@ -599,6 +610,7 @@ class DrawDesign(ArmNode):
 
 def interactive_session(node):
     """Prompt until exit; stop the session if any selected design fails."""
+    # Return to the prompt after each successful design so drawings can overlay.
     while rclpy.ok():
         try:
             choice = input('Design: [1] circle  [2] star  [3] smiley  [n] exit: ')
@@ -627,6 +639,7 @@ def main():
     args = parser.parse_args(remove_ros_args()[1:])
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
 
+    # Convert operating-system termination signals into the normal safe cleanup.
     def interrupt(_signum, _frame):
         raise KeyboardInterrupt
 

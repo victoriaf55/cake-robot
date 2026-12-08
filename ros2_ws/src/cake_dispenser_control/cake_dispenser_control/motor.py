@@ -10,6 +10,7 @@ from std_srvs.srv import Trigger
 
 
 class DispenserMotor(Node):
+    # Initialize the ideal screw model and its ROS command/feedback interfaces.
     def __init__(self):
         super().__init__("dispenser_motor")
 
@@ -27,6 +28,7 @@ class DispenserMotor(Node):
         for name, value in defaults.items():
             self.declare_parameter(name, value)
 
+        # Read one required finite numeric parameter.
         def number(name):
             value = float(self.get_parameter(name).value)
             if not math.isfinite(value):
@@ -71,6 +73,7 @@ class DispenserMotor(Node):
             "Motor ready. Publish RPM continuously; stale commands stop motion."
         )
 
+    # Clamp a new RPM command to the configured motor limit.
     def command(self, message):
         requested = float(message.data)
         if not math.isfinite(requested):
@@ -81,6 +84,7 @@ class DispenserMotor(Node):
         self.rpm = max(-self.max_rpm, min(self.max_rpm, requested))
         self.last_command = self.get_clock().now()
 
+    # Stop motion immediately while retaining the current plate position.
     def stop(self, request, response):
         self.rpm = 0.0
         self.last_command = None
@@ -88,6 +92,7 @@ class DispenserMotor(Node):
         response.message = "Motor stopped; plate position retained"
         return response
 
+    # Integrate RPM into screw displacement and publish the updated joint state.
     def update(self):
         now = self.get_clock().now()
         dt = (now - self.previous_time).nanoseconds * 1e-9
@@ -126,6 +131,7 @@ class DispenserMotor(Node):
             )
 
 
+# Run the ideal motor node until ROS shutdown or a keyboard interrupt.
 def main(args=None):
     rclpy.init(args=args)
     node = None

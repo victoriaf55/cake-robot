@@ -12,6 +12,7 @@ import time
 class DispenserClient:
     """The same set_enabled/close interface used by the serial backend."""
 
+    # Connect a drawing node to simulated motor, plate-feedback, and TF interfaces.
     def __init__(self, node, diameter=0.0025):
         from rcl_interfaces.srv import GetParameters
         from rclpy.qos import QoSProfile, ReliabilityPolicy
@@ -46,6 +47,7 @@ class DispenserClient:
         self.subscription = node.create_subscription(
             JointState, '/joint_states', self.receive_state, qos)
 
+    # Wait for a service response while the caller's executor handles callbacks.
     @staticmethod
     def wait(future, timeout=10.0):
         deadline = time.monotonic() + timeout
@@ -58,6 +60,7 @@ class DispenserClient:
             raise RuntimeError('Dispenser service returned no response')
         return result
 
+    # Read and validate numeric settings from another ROS node.
     def parameters(self, remote, names):
         client = self.node.create_client(self.GetParameters, f'/{remote}/get_parameters')
         try:
@@ -79,9 +82,11 @@ class DispenserClient:
         finally:
             self.node.destroy_client(client)
 
+    # Return the active ROS clock in floating-point seconds.
     def now(self):
         return self.node.get_clock().now().nanoseconds * 1e-9
 
+    # Cache the simulated dispenser plate position from combined joint feedback.
     def receive_state(self, msg):
         if 'dispenser_plate_joint' not in msg.name:
             return
@@ -91,6 +96,7 @@ class DispenserClient:
             with self.lock:
                 self.state = (stamp, float(msg.position[index]))
 
+    # Return recent plate feedback after checking travel and timestamp limits.
     def plate_position(self):
         if self.state is None or self.settings is None:
             raise ValueError('Plate feedback/settings unavailable')
@@ -104,6 +110,7 @@ class DispenserClient:
             raise ValueError(f'Plate feedback age is {age:.6f} s')
         return min(stroke, max(0.0, position))
 
+    # Convert measured nozzle speed into the RPM needed for the requested bead.
     def sample_rpm(self):
         transform = self.buffer.lookup_transform(
             'base_link', 'dispenser_nozzle_tip', self.Time())
@@ -131,6 +138,7 @@ class DispenserClient:
                 throttle_duration_sec=2.0)
         return min(requested, settings['max_rpm'])
 
+    # Load remote settings and verify that all feedback interfaces are ready.
     def prepare(self):
         if self.timer is not None:
             raise RuntimeError('Dispenser client already prepared')
@@ -145,6 +153,7 @@ class DispenserClient:
         if not self.stop_client.wait_for_service(timeout_sec=10.0):
             raise RuntimeError('Dispenser stop service unavailable')
         deadline = time.monotonic() + 10.0
+        # Wait until plate and nozzle feedback are simultaneously valid.
         while True:
             try:
                 with self.lock:
@@ -159,6 +168,7 @@ class DispenserClient:
             raise RuntimeError(self.error)
         self.timer = self.node.create_timer(0.05, self.tick)
 
+    # Reject a design that would exceed the remaining simulated plunger stroke.
     def check_travel(self, paths):
         length = sum(math.dist(a, b) for path in paths for a, b in zip(path, path[1:]))
         required = length * self.bead_area / self.settings['area']
@@ -167,6 +177,7 @@ class DispenserClient:
             if remaining < required + 0.001:
                 raise ValueError('Insufficient plate travel; retract or restart simulation')
 
+    # Publish a 20 Hz RPM heartbeat while simulated extrusion is enabled.
     def tick(self):
         with self.lock:
             if self.closed:
@@ -182,6 +193,7 @@ class DispenserClient:
                     self.node.get_logger().error(f'Simulated dispensing stopped: {exc}')
             self.publisher.publish(self.Float64(data=float(rpm)))
 
+    # Start or stop simulated flow, returning False on any feedback fault.
     def set_enabled(self, enabled):
         with self.lock:
             if enabled:
@@ -210,6 +222,7 @@ class DispenserClient:
             return False
         return True
 
+    # Stop flow and release every ROS interface owned by this adapter.
     def close(self):
         with self.lock:
             if self.closed:

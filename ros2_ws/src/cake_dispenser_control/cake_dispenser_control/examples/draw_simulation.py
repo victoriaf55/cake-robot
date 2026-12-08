@@ -35,6 +35,7 @@ def wait_future(future, timeout):
 class DispenserDrawing(Node):
     """Plan or execute designs while coordinating simulated icing flow."""
 
+    # Configure MoveIt, CV, dispenser, TF, and trajectory interfaces.
     def __init__(self):
         super().__init__("dispenser_design_simulation")
         defaults = {
@@ -83,12 +84,15 @@ class DispenserDrawing(Node):
         self.moveit.max_velocity = 0.05
         self.moveit.max_acceleration = 0.05
 
+    # Return one declared ROS parameter value.
     def value(self, name):
         return self.get_parameter(name).value
 
+    # Cache combined arm and dispenser joint feedback.
     def receive_state(self, message):
         self.state = message
 
+    # Decode and cache the newest metric cake detection.
     def receive_detection(self, message):
         try:
             self.latest_detection = json.loads(message.data)
@@ -96,6 +100,7 @@ class DispenserDrawing(Node):
         except (TypeError, json.JSONDecodeError) as exc:
             self.get_logger().warn(f"Ignored invalid cake detection JSON: {exc}")
 
+    # Verify that motion, feedback, TF, and dispenser services are ready.
     def initialize(self):
         self.dispenser.prepare()
         if not self.cartesian_client.wait_for_service(timeout_sec=15.0):
@@ -117,6 +122,7 @@ class DispenserDrawing(Node):
             time.sleep(0.1)
         raise RuntimeError("Nozzle TF, joint state, or MoveIt state unavailable")
 
+    # Select configured geometry or wait for one fresh CV result.
     def drawing_area(self):
         source = str(self.value("geometry_source")).lower()
         if source == "configured":
@@ -144,6 +150,7 @@ class DispenserDrawing(Node):
             time.sleep(0.05)
         raise RuntimeError(f"No fresh valid cake detection arrived: {last_error}")
 
+    # Build a downward-facing nozzle pose at one base_link point.
     @staticmethod
     def downward_pose(point):
         pose = Pose()
@@ -152,6 +159,7 @@ class DispenserDrawing(Node):
         pose.orientation.w = 0.0
         return pose
 
+    # Plan and optionally execute the shared downward home pose.
     def prepare(self, home):
         if not bool(self.value("auto_prepare")):
             transform = self.buffer.lookup_transform(
@@ -178,10 +186,12 @@ class DispenserDrawing(Node):
                 raise RuntimeError("Nozzle preparation failed")
             time.sleep(0.2)
 
+    # Disable simulated extrusion and require a stop acknowledgment.
     def stop_icing(self):
         if not self.dispenser.set_enabled(False):
             raise RuntimeError(self.dispenser.error)
 
+    # Plan and optionally execute one travel or drawing trajectory segment.
     def run_segment(self, targets, drawing):
         self.stop_icing()
         if not targets:
@@ -243,11 +253,13 @@ class DispenserDrawing(Node):
         finally:
             self.stop_icing()
 
+    # Check that remaining simulated stroke can supply every design path.
     def check_icing_capacity(self, paths):
         if not (self.execute_motion and self.extrude):
             return
         self.dispenser.check_travel(paths)
 
+    # Execute every stroke with raised icing-off transfers and a final return.
     def draw(self, design, area, home):
         gap = float(self.value("nozzle_gap_m"))
         clearance = float(self.value("clearance_m"))
@@ -269,6 +281,7 @@ class DispenserDrawing(Node):
             f"{design} completed" if self.execute_motion
             else f"{design} planned; no movement commanded")
 
+    # Prepare one cake and run either one design or the interactive prompt.
     def run(self):
         self.initialize()
         area = self.drawing_area()
@@ -293,6 +306,7 @@ class DispenserDrawing(Node):
             if choice is not None:
                 self.draw(choice, area, home)
 
+    # Stop extrusion, cancel active motion, and close simulated interfaces.
     def safe_shutdown(self):
         try:
             self.stop_icing()
@@ -307,6 +321,7 @@ class DispenserDrawing(Node):
                 pass
 
 
+# Run the drawing node with a background multithreaded ROS executor.
 def main():
     rclpy.init()
     node = None
