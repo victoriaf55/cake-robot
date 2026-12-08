@@ -8,7 +8,7 @@ Positions are in meters and angles are in radians. Record the measurements befor
 
 | Measurement | Where it is used |
 | --- | --- |
-| Camera body (`camera_link`) relative to the robot base (`base_link`) | Terminal 1 sets `x`, `y`, `z`, `roll`, `pitch`, and `yaw`. The documented mount is 0.4445 m (17.5 in) forward, centered left to right, with roll 0, pitch +1.5708 (looking down), and yaw −1.5708. Measure the height above the base origin and enter it at launch. |
+| Camera body (`camera_link`) relative to the robot base (`base_link`) | Terminal 1 sets `x`, `y`, `z`, `roll`, `pitch`, and `yaw`. X is how far in front of the robot base, Y is how far to the left, and Z is how far above. |
 | Dispenser body relative to `end_effector_link` | Set `dispenser_xyz` and `dispenser_rpy` in both profiles. The saved CAD estimate is `[0.080, 0, 0.130]` m and `[0, −1.5708, 0]` rad. |
 | Nozzle tip relative to the dispenser body | Set `nozzle_xyz` in both profiles. The saved estimate is `[0.00525, 0, 0]` m. Verify the assembled tool with a removable pointer before installing icing. |
 | Tabletop height relative to `base_link` and cake thickness | Record `tabletop_z` and `cake_height` in both profiles. With `--source cv`, the program calculates the working cake height from the detected top Z minus `tabletop_z`. Compare this result with the measured thickness. |
