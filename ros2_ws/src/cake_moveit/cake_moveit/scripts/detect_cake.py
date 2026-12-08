@@ -1,7 +1,9 @@
-"""Fit a circle or rectangle to a cake in an RGB-D image.
+"""Fit a circle or rectangle to a cake in an RGB-D image. It works best when the 
+cake is fully visible against a plain, contrasting background.
 
-The ROS node publishes metric cake geometry to the topic /cake_detection/result, 
-in base_link. The data is formated as follows:
+The ROS node takes an image from an Intel Realsense d435i camera and publishes 
+metric cake geometry to the topic /cake_detection/result, in base_link. 
+The data is formated as follows:
 data: '{"frame_id": "base_link", 
         "units": "m", 
         "shape": "rectangle", 
@@ -15,7 +17,6 @@ For a circle, "shape": "circle", "corners_base_m": null and "radius_m": R.
 
 The offline CLI reports pixel measurements and saves an annotated preview 
 beside the input image by default. Use --output to choose another path. 
-It works best when the cake is fully visible against a plain, contrasting background.
 
 ROS2 publisher example:
     ros2 run cake_moveit detect_cake
@@ -85,7 +86,7 @@ def corner_background(image):
     return np.median(pixels, axis=0), regions
 
 
-def detection_roi_polygon(sample_regions):
+def detection_roi(sample_regions):
     """Build the detection boundary by joining the four background patch centers."""
     # Use the midpoint of each patch as a vertex of the detection boundary.
     centers = [
@@ -100,8 +101,8 @@ def detection_roi_polygon(sample_regions):
 def roi_foreground(image, threshold, min_saturation, smooth_kernel_size, rgb):
     """Segment a padded crop. Return its inner ROI mask in local coordinates."""
     background, regions = corner_background(image)
-    polygon = detection_roi_polygon(regions)
-    (left, top), (right, bottom) = polygon[[0, 2]]
+    roi = detection_roi(regions)
+    (left, top), (right, bottom) = roi[[0, 2]]
     scale = min(image.shape[:2])
     kernel_size = max(3, (scale // 150) | 1)
     # A smoothing width of zero selects an odd width based on the image size.
@@ -125,7 +126,7 @@ def roi_foreground(image, threshold, min_saturation, smooth_kernel_size, rgb):
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
     mask = cv2.GaussianBlur(mask, (blur_size, blur_size), 0)
     _, mask = cv2.threshold(mask, 127, 255, cv2.THRESH_BINARY)
-    return mask[top-y0:bottom-y0+1, left-x0:right-x0+1], polygon, regions
+    return mask[top-y0:bottom-y0+1, left-x0:right-x0+1], roi, regions
 
 
 def find_cake(image, threshold=30.0, min_area_fraction=0.01,
@@ -399,7 +400,7 @@ def make_preview(image, detection=None, fitted_contour=None,
 
     # Connect the patch centers to show the area searched for a cake.
     if sample_regions:
-        polygon = detection_roi_polygon(sample_regions)
+        polygon = detection_roi(sample_regions)
         cv2.polylines(preview, [polygon], True, (0, 255, 255), 2)
 
     # When detection is unavailable, label the patches and return the background-only preview.
