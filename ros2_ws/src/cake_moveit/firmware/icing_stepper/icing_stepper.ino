@@ -6,11 +6,11 @@
 const int stepPin = 2, dirPin = 5;
 const bool DOWN = LOW;
 const float STEPS_PER_MM = 200.0 * 32 / 8.0;
-const float TRAVEL_MM = 52.0;
+const float TRAVEL_MM = 68.0;
 const unsigned long MAX_STEPS = (unsigned long)(TRAVEL_MM * STEPS_PER_MM);
 const unsigned long WATCHDOG_MS = 750;
 unsigned long steps = 0, lastContact = 0, lastStep = 0;
-unsigned long periodUs = (unsigned long)(1000000.0 / (0.25 * STEPS_PER_MM));
+unsigned long periodUs = (unsigned long)(1000000.0 / (1.5 * STEPS_PER_MM));
 bool dispensing = false;
 const char *fault = nullptr;
 char command[24];
