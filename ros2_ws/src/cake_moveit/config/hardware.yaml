@@ -3,7 +3,7 @@ draw_design:
     use_sim_time: false
     icing_backend: serial
     serial_port: /dev/ttyACM0
-    plunger_speed_mm_s: 0.25
+    plunger_speed_mm_s: 1.5
     tool_model: dispenser
     dispenser_xyz: [0.080, 0.0, 0.130]
     dispenser_rpy: [0.0, -1.57079632679, 0.0]
