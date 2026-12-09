@@ -23,6 +23,7 @@ class CakeGeometry:
 
     def __post_init__(self):
         """Reject invalid geometry before generating targets."""
+        # Reject nonfinite inputs before they reach a motion planner.
         for name, value in vars(self).items():
             if value is not None and not math.isfinite(value):
                 raise ValueError(f'{name} must be finite')
@@ -69,6 +70,7 @@ class CakeGeometry:
         if self.nozzle_offset is not None:
             # Assumes the nozzle extends along end_effector_link local +Z.
             # The downward orientation maps this axis to base_link -Z.
+            # Convert one nozzle-tip point into its end-effector target.
             def convert(point):
                 return [point[0], point[1], point[2] + self.nozzle_offset]
             result['end_effector_waypoints'] = {
@@ -83,6 +85,7 @@ def main():
     """Print a coordinate preview as JSON without requiring ROS or MoveIt."""
     parser = argparse.ArgumentParser(description=__doc__)
     defaults = CakeGeometry()
+    # Expose each dataclass field as a matching command-line preview option.
     for name, value in vars(defaults).items():
         parser.add_argument('--' + name.replace('_', '-'), default=value,
                             type=int if name == 'segments' else float)

@@ -19,6 +19,7 @@ from .deposition_model import bead_triangles, blob_diameters, norm, profile, sub
 
 
 class Frosting(Node):
+    # Configure synchronized nozzle, plate, volume, and marker state.
     def __init__(self):
         super().__init__('frosting')
         defaults = {
@@ -76,6 +77,7 @@ class Frosting(Node):
         self.get_logger().info(
             'Command-gated, timestamp-synchronized frosting ready')
 
+    # Read one positive numeric parameter from a cooperating ROS node.
     def remote_number(self, remote_node, parameter):
         client = self.create_client(GetParameters, f'/{remote_node}/get_parameters')
         try:
@@ -100,10 +102,12 @@ class Frosting(Node):
         finally:
             self.destroy_client(client)
 
+    # Cache the newest RPM command for extrusion gating.
     def motor_command(self, msg):
         stamp = self.get_clock().now().nanoseconds*1e-9
         self.gate.update(float(msg.data), stamp)
 
+    # Cache measured plate displacement with its simulation timestamp.
     def plate_state(self, msg):
         if self.plate_joint not in msg.name:
             return
@@ -117,6 +121,7 @@ class Frosting(Node):
         if self.history.append(stamp, msg.position[index], enabled=enabled):
             self.last_received = self.get_clock().now()
 
+    # Build one visualization marker for the current bead sample.
     def marker(self, kind):
         m = Marker()
         m.header.frame_id = self.frame
@@ -131,12 +136,14 @@ class Frosting(Node):
         self.markers.append(m)
         return m
 
+    # Publish pending markers and periodic complete-history snapshots.
     def publish(self):
         # DELETEALL is restricted operationally to this dedicated topic.
         delete = Marker()
         delete.action = Marker.DELETEALL
         self.publisher.publish(MarkerArray(markers=[delete] + self.markers))
 
+    # Clear rendered frosting without changing simulated dispenser state.
     def clear(self, request, response):
         self.markers.clear()
         self.consumed = None
@@ -149,12 +156,14 @@ class Frosting(Node):
         response.message = 'Visual frosting cleared; plate and flow total unchanged'
         return response
 
+    # Calculate the volume interval for one rendered frosting sample.
     def drop_interval(self):
         # Never draw material later across a missing-TF or stale-input interval.
         self.consumed = None
         self.previous = None
         self.blob = None
 
+    # Sample synchronized motion and volume to append frosting geometry.
     def sample(self):
         now = self.get_clock().now()
         if self.previous_time is not None:
@@ -255,6 +264,7 @@ class Frosting(Node):
         self.publisher.publish(MarkerArray(markers=[changed]))
 
 
+# Run the frosting renderer until ROS shutdown or a keyboard interrupt.
 def main(args=None):
     rclpy.init(args=args)
     node = Frosting()

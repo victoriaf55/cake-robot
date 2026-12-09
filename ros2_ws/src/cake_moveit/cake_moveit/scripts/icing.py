@@ -7,6 +7,7 @@ import time
 class SerialIcing:
     """Control icing_stepper firmware; any communication fault latches locally."""
 
+    # Track the serial link, watchdog thread, and first persistent error.
     def __init__(self, transport):
         self.transport = transport
         self.error = None
@@ -36,8 +37,10 @@ class SerialIcing:
             device.close()
             raise
 
+    # Send one newline-delimited command and require its matching ACK response.
     def _request(self, command):
         with self._lock:
+            # Refuse new motion after a fault while still allowing an OFF attempt.
             if self.error and command != 'OFF':
                 return False
             try:
@@ -61,7 +64,9 @@ class SerialIcing:
             raise ValueError('plunger speed must be between 0.05 and 5.0 mm/s')
         return self._request(f'RATE {value:.3f}')
 
+    # Refresh the Arduino watchdog until shutdown or a communication failure.
     def _heartbeat(self):
+        # A 200 ms heartbeat remains comfortably below the 750 ms firmware limit.
         while not self._stop.wait(0.2):
             if not self._request('PING'):
                 self.set_enabled(False)

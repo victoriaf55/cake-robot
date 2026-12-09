@@ -29,6 +29,7 @@ SPEED = 0.10
 class ArmNode(Node):
     """A ROS 2 node with MoveIt and measured joint positions."""
 
+    # Create the MoveIt interface and cache joint feedback for safety checks.
     def __init__(self, name: str) -> None:
         super().__init__(name)
         self.declare_parameter('velocity_scaling', SPEED)
@@ -48,7 +49,9 @@ class ArmNode(Node):
 
     # ------------------------------------------------------------ measured state
 
+    # Store joint feedback by name because ROS does not guarantee array ordering.
     def _on_joint_state(self, msg: JointState) -> None:
+        # Update every joint included in this feedback message.
         for name, position in zip(msg.name, msg.position):
             self._joint_positions[name] = position
         # The robot's own clock: simulated time in Gazebo, real time on the arm.
@@ -65,6 +68,7 @@ class ArmNode(Node):
 
     def wait_until_ready(self, timeout: float = 30.0) -> bool:
         """Wait for MoveIt to answer before sending it anything."""
+        # Stop before motion if the forward-kinematics service never appears.
         if not self._fk_client.wait_for_service(timeout_sec=timeout):
             self.get_logger().error(
                 f"MoveIt did not start within {timeout:.0f} s. Is the sim.launch.py "
@@ -72,6 +76,7 @@ class ArmNode(Node):
             )
             return False
         deadline = time.time() + timeout
+        # Poll FK until the robot model and current joint state are both ready.
         while time.time() < deadline:
             if self.moveit2.compute_fk() is not None:
                 self.get_logger().info("MoveIt is ready.")
@@ -94,6 +99,7 @@ class ArmNode(Node):
         self.moveit2.max_velocity = speed
         self.moveit2.max_acceleration = acceleration
         try:
+            # Retry because sampling-based planning can fail on a valid goal.
             for attempt in range(1, attempts + 1):
                 trajectory = self.moveit2.plan(joint_positions=joint_positions)
                 if trajectory is None:
@@ -144,6 +150,7 @@ class ArmNode(Node):
         self.moveit2.max_velocity = speed
         self.moveit2.max_acceleration = acceleration
         try:
+            # Retry the same pose request before declaring it unreachable.
             for attempt in range(1, attempts + 1):
                 trajectory = self.moveit2.plan(
                     pose=pose,
@@ -187,6 +194,7 @@ def run(
     if "--ros-args" in own_args:
         own_args = own_args[: own_args.index("--ros-args")]
     requested: list[int] = []
+    # Validate each requested milestone before allowing any robot motion.
     for argument in own_args:
         if argument.isdigit() and int(argument) in milestones:
             requested.append(int(argument))
@@ -203,6 +211,7 @@ def run(
 
     try:
         if node.wait_until_ready():
+            # Execute requested milestones in command-line order.
             for number in requested:
                 milestones[number]()
                 time.sleep(1.0)
@@ -219,6 +228,7 @@ def init_ros() -> None:
     """
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
 
+    # Exit immediately on a signal so an interrupted arm holds its position.
     def stop(_signum: int, _frame: object) -> None:
         print("Interrupted. Stopping; the arm holds its position.", flush=True)
         os._exit(130)

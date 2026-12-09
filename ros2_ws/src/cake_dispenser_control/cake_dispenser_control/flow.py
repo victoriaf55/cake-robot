@@ -8,6 +8,7 @@ from .dispense_gate import ForwardCommandGate
 
 
 class DispenserFlow(Node):
+    # Configure the displacement-to-volume model and subscribe to its inputs.
     def __init__(self):
         super().__init__('dispenser_flow')
         for name, value in {
@@ -33,14 +34,17 @@ class DispenserFlow(Node):
         self.get_logger().warn(
             'Flow uses an UNCALIBRATED effective-area gain; no bag or pressure physics.')
 
+    # Record whether a recent positive RPM command permits flow estimation.
     def motor_command(self, msg):
         stamp = self.get_clock().now().nanoseconds*1e-9
         self.gate.update(float(msg.data), stamp)
 
+    # Publish instantaneous flow and cumulative deposited volume together.
     def publish(self, rate):
         self.rate_pub.publish(Float64(data=float(rate)))
         self.volume_pub.publish(Float64(data=float(self.model.total)))
 
+    # Convert fresh plate displacement feedback into a gated flow estimate.
     def state(self, msg):
         if self.joint not in msg.name:
             return
@@ -55,6 +59,7 @@ class DispenserFlow(Node):
         _, rate = self.model.update(msg.position[index], stamp, enabled=enabled)
         self.publish(rate)
 
+    # Publish zero and reset stale history when feedback stops arriving.
     def watchdog(self):
         if self.last_received is None:
             self.publish(0.0)
@@ -65,6 +70,7 @@ class DispenserFlow(Node):
             self.publish(0.0)
 
 
+# Run the flow estimator until ROS shutdown or a keyboard interrupt.
 def main(args=None):
     rclpy.init(args=args)
     node = DispenserFlow()
